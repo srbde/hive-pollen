@@ -1,6 +1,6 @@
 {
   "name": "@srbde/pollen",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Modern, secure, and zero-dependency TypeScript SDK for the Hive blockchain",
   "keywords": [
     "blockchain",
@@ -66,27 +66,28 @@
     "prepare": "pnpm run build && husky"
   },
   "dependencies": {
-    "@noble/ciphers": "^2.2.0",
-    "@noble/curves": "^2.2.0",
-    "@noble/hashes": "^2.2.0",
-    "@scure/base": "^2.2.0",
-    "core-js": "^3.49.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@scure/base": "^2.5.1",
+    "core-js": "^3.51.0",
     "regenerator-runtime": "^0.14.1"
   },
   "devDependencies": {
-    "@types/node": "^26.1.1",
-    "@vitest/coverage-v8": "^4.1.10",
-    "dts-bundle-generator": "^9.5.1",
-    "esbuild": "^0.28.1",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "dts-bundle-generator": "^10.0.0",
+    "esbuild": "^0.28.2",
     "husky": "^9.1.7",
     "lorem-ipsum": "^3.0.0",
-    "oxc-minify": "^0.140.0",
-    "oxfmt": "^0.59.0",
-    "oxlint": "^1.74.0",
+    "oxc-minify": "^0.162.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "typedoc": "^0.28.20",
-    "typedoc-plugin-markdown": "^4.12.0",
+    "typedoc-plugin-markdown": "^4.14.1",
     "typescript": "^7.0.2",
     "vitepress": "2.0.0-alpha.17",
-    "vitest": "^4.1.10"
-  }
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.29.0+sha512.deae9ae2928a517c74b622f46829a861265c024d8a26f0900d551a894f026951b8c3a8bfa09cccda152d354adae29fdea33667f67ad6b19c079450a5239a2871"
 }
