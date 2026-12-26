@@ -49,6 +49,13 @@ const FAILOVER_ERRORS = [
   "ETIMEDOUT",
   "EPIPE",
   "EPROTO",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_DESTROYED",
+  "UND_ERR_ABORTED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
 ];
 
 /**
@@ -114,7 +121,7 @@ export function toHex(data: Uint8Array): string {
  * ```
  */
 export function fromHex(hex: string): Uint8Array {
-  if (hex.length % 2 !== 0) {
+  if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
     throw new Error("Invalid hex string");
   }
   const out = new Uint8Array(hex.length / 2);
@@ -438,24 +445,73 @@ export function copy<T>(object: T): T {
 }
 
 /**
- * Check if an error code indicates the request never reached the server.
+ * Extracts a string network/system error code from an error or its nested `.cause` chain.
+ * Numeric codes (such as `DOMException.code`) are ignored.
  */
-function isPreConnectionError(error: unknown): boolean {
-  if (!error || typeof error !== "object" || !("code" in error)) return false;
-  const code = (error as { code: string }).code;
+export function extractErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const e = error as { code?: unknown; cause?: unknown };
+  if (typeof e.code === "string" && e.code.length > 0) return e.code;
+  if (e.cause && typeof e.cause === "object") {
+    const c1 = e.cause as { code?: unknown; cause?: unknown };
+    if (typeof c1.code === "string" && c1.code.length > 0) return c1.code;
+    if (c1.cause && typeof c1.cause === "object") {
+      const c2 = c1.cause as { code?: unknown };
+      if (typeof c2.code === "string" && c2.code.length > 0) return c2.code;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Check if an error represents a timeout or abort-induced timeout.
+ */
+export function isTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { name?: unknown; message?: unknown; cause?: unknown };
+  if (e.name === "TimeoutError" || e.name === "AbortError") return true;
+  if (e.cause && typeof e.cause === "object") {
+    const c = e.cause as { name?: unknown };
+    if (c.name === "TimeoutError" || c.name === "AbortError") return true;
+  }
+  const code = extractErrorCode(error);
+  if (code && (code === "ETIMEDOUT" || code.includes("TIMEOUT"))) return true;
+  if (typeof e.message === "string" && /timed out|timeout/i.test(e.message)) return true;
+  return false;
+}
+
+/**
+ * Check if an error code indicates the request never reached the server.
+ * Timeouts always return false because a broadcast may have already reached the node.
+ */
+export function isPreConnectionError(error: unknown): boolean {
+  if (isTimeoutError(error)) return false;
+  const code = extractErrorCode(error);
+  if (!code) return false;
   return PRE_CONNECTION_ERRORS.some((errCode) => code.includes(errCode));
 }
 
 /**
  * Check if an error should trigger failover for read operations.
- * Matches any known network/timeout error, or errors with no code (HTTP errors).
+ * Matches any known network/timeout error, or errors with no string code (e.g. HTTP errors).
  */
-function shouldFailover(error: unknown): boolean {
+export function shouldFailover(error: unknown): boolean {
   if (!error) return true;
-  // HTTP errors (from !response.ok) have no .code — they should trigger failover
-  if (typeof error !== "object" || !("code" in error)) return true;
-  const code = (error as { code: string }).code;
-  return FAILOVER_ERRORS.some((errCode) => code.includes(errCode));
+  const code = extractErrorCode(error);
+  if (code === "EINVALURL") return false;
+  if (isTimeoutError(error)) return true;
+  if (code) {
+    if (FAILOVER_ERRORS.some((errCode) => code.includes(errCode))) {
+      return true;
+    }
+    const msg =
+      typeof error === "object" && "message" in error && typeof (error as { message: unknown }).message === "string"
+        ? (error as { message: string }).message
+        : "";
+    return /database lock|HTTP 429|HTTP 503/i.test(msg);
+  }
+  // HTTP errors (from !response.ok) and DOMExceptions have no string .code — trigger failover
+  return true;
 }
 
 /**
@@ -516,15 +572,22 @@ export async function retryingFetch(
   while (true) {
     const node = orderedNodes[nodeIndex];
 
+    const { timeout: optsTimeout, signal: callerSignal, ...fetchOpts } = opts;
+    const rawAttemptTimeout = isBroadcast
+      ? (optsTimeout ?? (timeout > 0 ? timeout : 30_000))
+      : fetchTimeout
+        ? fetchTimeout(nodesTriedInRound)
+        : (optsTimeout ?? (timeout > 0 ? timeout : 30_000));
+    const attemptTimeoutMs =
+      timeout > 0 && rawAttemptTimeout > 0 ? Math.min(rawAttemptTimeout, timeout) : rawAttemptTimeout;
+
+    let timedOut = false;
+
     try {
       if (healthTracker && healthTracker.isRateLimited(node)) {
         lastError = new Error(`Node ${node} is rate-limited, skipping`);
         if (healthTracker && api) healthTracker.recordFailure(node, api);
         throw lastError;
-      }
-
-      if (fetchTimeout) {
-        opts.timeout = fetchTimeout(nodesTriedInRound);
       }
 
       // Validate node URL to mitigate SSRF (CWE-918)
@@ -540,55 +603,116 @@ export async function retryingFetch(
           throw err;
         }
         const message = err instanceof Error ? err.message : String(err);
-        const formatErr = new Error(`Invalid or insecure RPC node URL: ${node}. Details: ${message}`) as any;
+        const formatErr = new Error(
+          `Invalid or insecure RPC node URL: ${node}. Details: ${message}`,
+        ) as any;
         formatErr.code = "EINVALURL";
         throw formatErr;
       }
 
-      const response = await fetch(node, opts);
+      let controller: AbortController | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onCallerAbort: (() => void) | undefined;
 
-      if (!response.ok) {
-        if (response.status === 429) {
-          const retryAfterHeader = response.headers?.get?.("retry-after");
-          const retryAfterSec = retryAfterHeader ? parseInt(retryAfterHeader, 10) : undefined;
-          if (healthTracker) {
-            healthTracker.recordRateLimit(
-              node,
-              !isNaN(retryAfterSec as number) ? retryAfterSec : undefined,
-            );
+      if (attemptTimeoutMs > 0 || callerSignal) {
+        controller = new AbortController();
+        if (callerSignal) {
+          if (callerSignal.aborted) {
+            controller.abort(callerSignal.reason);
+          } else {
+            onCallerAbort = () => controller!.abort(callerSignal.reason);
+            callerSignal.addEventListener("abort", onCallerAbort, { once: true });
           }
-          throw new Error(`HTTP 429: Too Many Requests`);
         }
-
-        if (response.status === 503) {
-          if (healthTracker && api) healthTracker.recordFailure(node, api);
-          throw new Error(`HTTP 503: Service Temporarily Unavailable`);
+        if (attemptTimeoutMs > 0) {
+          timer = setTimeout(() => {
+            timedOut = true;
+            const timeoutErr = new Error(
+              `Request to ${node} timed out after ${attemptTimeoutMs}ms`,
+            ) as Error & { code?: string };
+            timeoutErr.name = "TimeoutError";
+            timeoutErr.code = "ETIMEDOUT";
+            controller!.abort(timeoutErr);
+          }, attemptTimeoutMs);
         }
-
-        try {
-          const resJson = await response.json();
-          if (resJson.jsonrpc === "2.0") {
-            if (healthTracker && api) healthTracker.recordSuccess(node, api);
-            return { response: resJson, currentAddress: node };
-          }
-        } catch {}
-        const statusText = response.statusText || `status code ${response.status}`;
-        throw new Error(`HTTP ${response.status}: ${statusText}`);
       }
 
-      const responseJson = await response.json();
+      let responseJson: any;
+      try {
+        const response = await fetch(node, {
+          ...fetchOpts,
+          signal: controller?.signal,
+        });
+
+        if (!response.ok) {
+          if (response.status === 429) {
+            const retryAfterHeader = response.headers?.get?.("retry-after");
+            const retryAfterSec = retryAfterHeader ? parseInt(retryAfterHeader, 10) : undefined;
+            if (healthTracker) {
+              healthTracker.recordRateLimit(
+                node,
+                !isNaN(retryAfterSec as number) ? retryAfterSec : undefined,
+              );
+            }
+            throw new Error(`HTTP 429: Too Many Requests`);
+          }
+
+          if (response.status === 503) {
+            if (healthTracker && api) healthTracker.recordFailure(node, api);
+            throw new Error(`HTTP 503: Service Temporarily Unavailable`);
+          }
+
+          try {
+            const bodyText = await response.text();
+            const resJson = JSON.parse(bodyText);
+            if (resJson.jsonrpc === "2.0") {
+              if (healthTracker && api) healthTracker.recordSuccess(node, api);
+              return { response: resJson, currentAddress: node };
+            }
+          } catch {}
+          const statusText = response.statusText || `status code ${response.status}`;
+          throw new Error(`HTTP ${response.status}: ${statusText}`);
+        }
+
+        const bodyText = await response.text();
+        responseJson = JSON.parse(bodyText);
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+        if (callerSignal && onCallerAbort) {
+          callerSignal.removeEventListener("abort", onCallerAbort);
+        }
+      }
 
       if (healthTracker && api) {
         healthTracker.recordSuccess(node, api);
       }
 
       return { response: responseJson, currentAddress: node };
-    } catch (error: any) {
+    } catch (rawError: any) {
+      let error: any = rawError;
+      if (timedOut) {
+        const timeoutErr = new Error(`Request to ${node} timed out after ${attemptTimeoutMs}ms`, {
+          cause: rawError,
+        }) as Error & { code?: string };
+        timeoutErr.name = "TimeoutError";
+        timeoutErr.code = "ETIMEDOUT";
+        error = timeoutErr;
+      }
+
       lastError = error;
+
+      if (callerSignal?.aborted && !timedOut) {
+        throw error;
+      }
 
       if (healthTracker && api) {
         healthTracker.recordFailure(node, api);
       }
+
+      const errorCode = extractErrorCode(error);
+      const errorLabel = errorCode || error?.message || String(error);
 
       if (isBroadcast) {
         if (isPreConnectionError(error) && totalNodes > 1) {
@@ -599,7 +723,7 @@ export async function retryingFetch(
           }
           if (logFailover) {
             console.log(
-              `Broadcast failover to: ${orderedNodes[nodeIndex]} (${error.code}, request never sent)`,
+              `Broadcast failover to: ${orderedNodes[nodeIndex]} (${errorLabel}, request never sent)`,
             );
           }
           continue;
@@ -626,12 +750,12 @@ export async function retryingFetch(
             if (round >= failoverThreshold) {
               error.message =
                 `All ${totalNodes} nodes failed after ${failoverThreshold} rounds. ` +
-                `Last error: [${error.code || "HTTP"}] ${error.message}. ` +
+                `Last error: [${errorCode || "HTTP"}] ${error.message}. ` +
                 `Nodes: ${orderedNodes.join(", ")}`;
               throw error;
             }
           }
-          if (timeout !== 0 && Date.now() - startTime > timeout) {
+          if (timeout !== 0 && Date.now() - startTime >= timeout) {
             throw error;
           }
           await sleep(backoff(round));
@@ -639,11 +763,11 @@ export async function retryingFetch(
 
         if (logFailover) {
           console.log(
-            `Switched Hive RPC: ${orderedNodes[nodeIndex]} (previous: ${node}, error: ${error.code || error.message})`,
+            `Switched Hive RPC: ${orderedNodes[nodeIndex]} (previous: ${node}, error: ${errorLabel})`,
           );
         }
       } else {
-        if (timeout !== 0 && Date.now() - startTime > timeout) {
+        if (timeout !== 0 && Date.now() - startTime >= timeout) {
           throw error;
         }
         await sleep(backoff(nodesTriedInRound++));

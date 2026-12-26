@@ -202,6 +202,15 @@ export class PublicKey {
    * Verifies a compact ECDSA signature against a 32-byte digest.
    */
   public verify(message: Uint8Array, signature: Signature): boolean {
+    if (
+      !(message instanceof Uint8Array) ||
+      message.length !== 32 ||
+      !signature ||
+      !(signature.data instanceof Uint8Array) ||
+      signature.data.length !== 64
+    ) {
+      return false;
+    }
     try {
       // In noble v2, verify accepts compact signature bytes directly
       return nobleSecp256k1.verify(signature.data, message, this.key, {
@@ -352,15 +361,25 @@ export class Signature {
     public data: Uint8Array,
     public recovery: number,
   ) {
-    assert(data.length === 64, "invalid signature");
+    assert(data instanceof Uint8Array && data.length === 64, "invalid signature");
+    assert(
+      Number.isInteger(recovery) && recovery >= 0 && recovery <= 3,
+      "invalid signature recovery id",
+    );
   }
 
   public static fromBuffer(buffer: Uint8Array) {
-    assert(buffer.length === 65, "invalid signature");
-    // Hive uses 27-30 or 31-34. Noble wants 0-3.
-    let recovery = buffer[0];
-    if (recovery >= 31) recovery -= 31;
-    else if (recovery >= 27) recovery -= 27;
+    assert(buffer instanceof Uint8Array && buffer.length === 65, "invalid signature");
+    // Hive wire format uses 27-30 (uncompressed) or 31-34 (compressed). Noble wants 0-3.
+    const header = buffer[0];
+    let recovery: number;
+    if (header >= 31 && header <= 34) {
+      recovery = header - 31;
+    } else if (header >= 27 && header <= 30) {
+      recovery = header - 27;
+    } else {
+      throw new Error("invalid signature recovery byte");
+    }
 
     const data = buffer.slice(1);
     return new Signature(data, recovery);

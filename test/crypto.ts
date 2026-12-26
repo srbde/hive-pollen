@@ -145,4 +145,75 @@ describe("crypto", function () {
       assert.equal(error.name, "SerializationError");
     }
   });
+
+  it("should strictly validate hex strings in fromHex", function () {
+    expect(Array.from(utils.fromHex(""))).toEqual([]);
+    expect(Array.from(utils.fromHex("deadBEEF"))).toEqual([0xde, 0xad, 0xbe, 0xef]);
+
+    const badHexInputs = [
+      "abc", // odd length
+      "zz", // non-hex pair
+      "1g", // partial non-hex
+      "0xdeadbeef", // 0x prefix
+      " deadbeef", // leading whitespace
+      "deadbeef ", // trailing whitespace
+      "de ad", // internal whitespace
+      "1f" + "zz".repeat(64), // malformed 130-char signature
+    ];
+    for (const bad of badHexInputs) {
+      expect(() => utils.fromHex(bad)).toThrow(/Invalid hex string/);
+    }
+    expect(() => utils.fromHex(null as any)).toThrow(/Invalid hex string/);
+    expect(() => utils.fromHex(123 as any)).toThrow(/Invalid hex string/);
+  });
+
+  it("should reject malformed signatures and out-of-range recovery bytes", function () {
+    // Non-hex 130-char string
+    expect(() => Signature.fromString("1f" + "zz".repeat(64))).toThrow(/Invalid hex string/);
+    expect(() => Signature.fromString("1f" + "1g".repeat(64))).toThrow(/Invalid hex string/);
+    // Empty, short, and long signatures
+    expect(() => Signature.fromString("")).toThrow();
+    expect(() => Signature.fromString("1f".repeat(64))).toThrow();
+    expect(() => Signature.fromString("1f".repeat(66))).toThrow();
+    // Trailing garbage after 130 valid hex chars
+    expect(() => Signature.fromString(testSig + "zz")).toThrow(/Invalid hex string/);
+
+    // Out-of-range recovery header bytes (valid Hive wire range is 27..34)
+    for (const badHeader of [0, 1, 3, 26, 35, 0xff]) {
+      const buf = new Uint8Array(65);
+      buf[0] = badHeader;
+      expect(() => Signature.fromBuffer(buf)).toThrow(/invalid signature recovery byte/);
+    }
+
+    // Out-of-range recovery id in Signature constructor (valid is 0..3)
+    expect(() => new Signature(new Uint8Array(64), -1)).toThrow(/invalid signature recovery id/);
+    expect(() => new Signature(new Uint8Array(64), 4)).toThrow(/invalid signature recovery id/);
+    expect(() => new Signature(new Uint8Array(64), 1.5)).toThrow(/invalid signature recovery id/);
+  });
+
+  it("should return false in PublicKey.verify for non-32-byte digests without throwing", function () {
+    const pub = testKey.createPublic();
+    const validMsg = randomBytes(32);
+    const sig = testKey.sign(validMsg);
+
+    expect(pub.verify(validMsg, sig)).toBe(true);
+    for (const len of [0, 1, 31, 33, 64]) {
+      expect(pub.verify(new Uint8Array(len), sig)).toBe(false);
+    }
+    expect(pub.verify("not-a-uint8array" as any, sig)).toBe(false);
+    expect(pub.verify(validMsg, null as any)).toBe(false);
+  });
+
+  it("should round-trip valid Hive signatures cleanly", function () {
+    const key = PrivateKey.fromString(testnetPair.private);
+    const pub = key.createPublic(testnetPrefix);
+    const digest = randomBytes(32);
+    const sig = key.sign(digest);
+    const encoded = sig.toString();
+    const decoded = Signature.fromString(encoded);
+
+    expect(decoded.toString()).toBe(encoded);
+    expect(pub.verify(digest, decoded)).toBe(true);
+    expect(decoded.recover(digest, testnetPrefix).toString()).toBe(pub.toString());
+  });
 });

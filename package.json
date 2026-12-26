@@ -1,6 +1,6 @@
 {
   "name": "@srbde/pollen",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Modern, secure, and zero-dependency TypeScript SDK for the Hive blockchain",
   "keywords": [
     "blockchain",
@@ -29,6 +29,9 @@
     "lib"
   ],
   "type": "module",
+  "engines": {
+    "node": ">=20.19.0 <21 || >=22.12.0"
+  },
   "main": "./lib/src/index-node.js",
   "browser": "./dist/pollen.js",
   "types": "./lib/src/index-node.d.ts",
