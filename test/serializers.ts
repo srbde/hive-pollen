@@ -63,4 +63,44 @@ describe("serializers", function () {
       serialize(Types.Operation, ["transfer", 10]);
     });
   });
+
+  it("Asset preserves exact 64-bit precision above 2^53", function () {
+    // 9007199254.740993 VESTS -> 9007199254740993 satoshis = 0x0020000000000001
+    // Little-endian i64: 0100000000002000, precision 6 (06), "VESTS\0\0" (56455354530000)
+    const hex = serialize(Types.Asset, "9007199254.740993 VESTS");
+    assert.equal(hex, "01000000000020000656455354530000");
+
+    const hex2 = serialize(Types.Asset, "9007199254.740999 VESTS");
+    assert.equal(hex2, "07000000000020000656455354530000");
+  });
+
+  it("Authority sorts account_auths and key_auths in Hive wire order", function () {
+    const keyA = "STM646QgiY7v8zFVBJAjrBzfnYeMVxwNvFFgKxNqHCH7UKT52zUNc"; // 0299810a...
+    const keyB = "STM6iFC6UeanUXcwfVaWgvjg4cM1icsJ7F4cbyL4XhJvdLvwAnC1d"; // 02f021ae...
+
+    const sortedAuth = {
+      weight_threshold: 3,
+      account_auths: [
+        ["bob", 5],
+        ["dave", 2],
+      ],
+      key_auths: [
+        [keyA, 1],
+        [keyB, 3],
+      ],
+    };
+    const unsortedAuth = {
+      weight_threshold: 3,
+      account_auths: [
+        ["dave", 2],
+        ["bob", 5],
+      ],
+      key_auths: [
+        [keyB, 3],
+        [keyA, 1],
+      ],
+    };
+
+    assert.equal(serialize(Types.Authority, unsortedAuth), serialize(Types.Authority, sortedAuth));
+  });
 });

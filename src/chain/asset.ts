@@ -76,16 +76,60 @@ export type AssetSymbol = "HIVE" | "VESTS" | "HBD" | "TESTS" | "TBD" | "STEEM" |
  * console.log(payout.toString())
  * ```
  */
+function symbolPrecision(symbol: AssetSymbol): number {
+  switch (symbol) {
+    case "TESTS":
+    case "TBD":
+    case "HIVE":
+    case "HBD":
+    case "SBD":
+    case "STEEM":
+      return 3;
+    case "VESTS":
+      return 6;
+  }
+}
+
+function parseSatoshis(amountString: string, precision: number): bigint {
+  const trimmed = amountString.trim();
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) {
+    const num = Number.parseFloat(trimmed);
+    if (!Number.isFinite(num)) {
+      throw new Error(`Invalid asset amount: ${amountString}`);
+    }
+    return BigInt(Math.round(num * Math.pow(10, precision)));
+  }
+  const neg = match[1] === "-";
+  const intPart = match[2];
+  const fracRaw = match[3] || "";
+  let fracPart: string;
+  let carry = 0n;
+  if (fracRaw.length <= precision) {
+    fracPart = fracRaw.padEnd(precision, "0");
+  } else {
+    fracPart = fracRaw.slice(0, precision);
+    if (fracRaw.charCodeAt(precision) >= 53) {
+      carry = 1n;
+    }
+  }
+  const scale = 10n ** BigInt(precision);
+  const absVal = BigInt(intPart) * scale + BigInt(fracPart || "0") + carry;
+  return neg ? -absVal : absVal;
+}
+
 export class Asset {
   /**
    * Creates an asset from an amount and symbol.
    *
    * @param amount - Numeric amount in display units.
    * @param symbol - Hive asset symbol.
+   * @param _satoshis - Optional exact integer amount in smallest units to avoid float64 loss.
    */
   constructor(
     public readonly amount: number,
     public readonly symbol: AssetSymbol,
+    private readonly _satoshis?: bigint,
   ) {}
 
   /**
@@ -116,7 +160,9 @@ export class Asset {
     if (!Number.isFinite(amount)) {
       throw new Error(`Invalid asset amount: ${amountString}`);
     }
-    return new Asset(amount, symbol as AssetSymbol);
+    const sym = symbol as AssetSymbol;
+    const satoshis = parseSatoshis(amountString, symbolPrecision(sym));
+    return new Asset(amount, sym, satoshis);
   }
 
   /**
@@ -202,17 +248,15 @@ export class Asset {
    * ```
    */
   public getPrecision(): number {
-    switch (this.symbol) {
-      case "TESTS":
-      case "TBD":
-      case "HIVE":
-      case "HBD":
-      case "SBD":
-      case "STEEM":
-        return 3;
-      case "VESTS":
-        return 6;
-    }
+    return symbolPrecision(this.symbol);
+  }
+
+  /**
+   * Returns the exact integer amount in the asset's smallest precision unit (`satoshis`).
+   * Preserves full 64-bit integer precision for amounts parsed from strings (e.g. `VESTS > 2^53`).
+   */
+  public toSatoshis(): bigint {
+    return this._satoshis ?? BigInt(Math.round(this.amount * Math.pow(10, this.getPrecision())));
   }
 
   /**
@@ -234,9 +278,9 @@ export class Asset {
   public steem_symbols(): Asset {
     switch (this.symbol) {
       case "HIVE":
-        return Asset.from(this.amount, "STEEM");
+        return new Asset(this.amount, "STEEM", this._satoshis);
       case "HBD":
-        return Asset.from(this.amount, "SBD");
+        return new Asset(this.amount, "SBD", this._satoshis);
       default:
         return this;
     }

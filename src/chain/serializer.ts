@@ -111,16 +111,12 @@ const StaticVariantSerializer =
   };
 
 /**
- * Serialize asset.
- *
- * @remarks
- * This loses precision for amounts larger than 2^53-1/10^precision.
- * Should not be a problem in real-world usage.
+ * Serialize asset with exact 64-bit integer precision.
  */
 const AssetSerializer = (buffer: BinaryWriter, data: Asset | string | number) => {
   const asset = Asset.from(data).steem_symbols();
   const precision = asset.getPrecision();
-  buffer.writeInt64(Math.round(asset.amount * Math.pow(10, precision)));
+  buffer.writeInt64(asset.toSatoshis());
   buffer.writeUint8(precision);
   for (let i = 0; i < 7; i++) {
     buffer.writeUint8(asset.symbol.charCodeAt(i) || 0);
@@ -131,15 +127,26 @@ const DateSerializer = (buffer: BinaryWriter, data: string) => {
   buffer.writeUint32(Math.floor(new Date(data + "Z").getTime() / 1000));
 };
 
-const PublicKeySerializer = (buffer: BinaryWriter, data: PublicKey | string | null) => {
+function publicKeyBytes(data: PublicKey | string | null): Uint8Array {
   if (
     data === null ||
     (typeof data === "string" && data.endsWith("1111111111111111111111111111111114T1Anm"))
   ) {
-    buffer.writeBytes(new Uint8Array(33));
-  } else {
-    buffer.writeBytes(PublicKey.from(data).key);
+    return new Uint8Array(33);
   }
+  return PublicKey.from(data).key;
+}
+
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
+const PublicKeySerializer = (buffer: BinaryWriter, data: PublicKey | string | null) => {
+  buffer.writeBytes(publicKeyBytes(data));
 };
 
 const BinarySerializer =
@@ -159,10 +166,15 @@ const BinarySerializer =
 const VariableBinarySerializer = BinarySerializer();
 
 const FlatMapSerializer =
-  (keySerializer: Serializer, valueSerializer: Serializer) =>
+  (
+    keySerializer: Serializer,
+    valueSerializer: Serializer,
+    compareKeys?: (a: any, b: any) => number,
+  ) =>
   (buffer: BinaryWriter, data: [unknown, unknown][]) => {
-    buffer.writeVarint32(data.length);
-    for (const [key, value] of data) {
+    const entries = compareKeys ? [...data].sort((a, b) => compareKeys(a[0], b[0])) : data;
+    buffer.writeVarint32(entries.length);
+    for (const [key, value] of entries) {
       keySerializer(buffer, key);
       valueSerializer(buffer, value);
     }
@@ -202,8 +214,21 @@ const OptionalSerializer =
 
 const AuthoritySerializer = ObjectSerializer([
   ["weight_threshold", UInt32Serializer],
-  ["account_auths", FlatMapSerializer(StringSerializer, UInt16Serializer)],
-  ["key_auths", FlatMapSerializer(PublicKeySerializer, UInt16Serializer)],
+  [
+    "account_auths",
+    FlatMapSerializer(StringSerializer, UInt16Serializer, (a: string, b: string) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    ),
+  ],
+  [
+    "key_auths",
+    FlatMapSerializer(
+      PublicKeySerializer,
+      UInt16Serializer,
+      (a: PublicKey | string | null, b: PublicKey | string | null) =>
+        compareBytes(publicKeyBytes(a), publicKeyBytes(b)),
+    ),
+  ],
 ]);
 
 const BeneficiarySerializer = ObjectSerializer([
