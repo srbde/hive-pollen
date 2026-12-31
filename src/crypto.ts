@@ -144,13 +144,19 @@ function isWif(privWif: string | Uint8Array): boolean {
   try {
     const wifStr = typeof privWif === "string" ? privWif : new TextDecoder().decode(privWif);
     const bufWif = base58.decode(wifStr);
+    if (bufWif.length < 5) {
+      return false;
+    }
     const privKey = bufWif.slice(0, -4);
+    if (privKey.length !== 33 || privKey[0] !== 0x80) {
+      return false;
+    }
     const checksum = bufWif.slice(-4);
     let newChecksum = sha256(privKey);
     newChecksum = sha256(newChecksum);
     newChecksum = newChecksum.slice(0, 4);
     return bytesEqual(checksum, newChecksum);
-  } catch (e: any) {
+  } catch {
     return false;
   }
 }
@@ -217,7 +223,7 @@ export class PublicKey {
         prehash: false,
         lowS: true,
       });
-    } catch (e: any) {
+    } catch {
       return false;
     }
   }
@@ -256,7 +262,7 @@ export class PrivateKey {
   constructor(private key: Uint8Array) {
     try {
       assert(nobleSecp256k1.utils.isValidSecretKey(key), "invalid private key");
-    } catch (e: any) {
+    } catch {
       assert(false, "invalid private key");
     }
   }

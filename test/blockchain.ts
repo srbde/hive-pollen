@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Client, SignedBlock, AppliedOperation, BlockchainMode } from "../src/index.js";
 import { bytesEqual, assert } from "../src/utils.js";
 
@@ -140,5 +140,21 @@ describe("blockchain", function () {
     const header = await client.blockchain.getCurrentBlockHeader();
     const ts = new Date(header.timestamp + "Z").getTime();
     expect(Math.abs(ts / 1000 - now / 1000)).toBeLessThan(120);
+  });
+
+  it("getBlockNumbers yields 0 items without hitting RPC when to < from", async function () {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("RPC should not be called"));
+    try {
+      const nums: number[] = [];
+      for await (const num of client.blockchain.getBlockNumbers({ from: 10, to: 5 })) {
+        nums.push(num);
+      }
+      expect(nums).toEqual([]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
