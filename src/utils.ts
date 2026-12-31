@@ -362,13 +362,16 @@ export class BinaryReader {
 
   public readInt64(): bigint {
     const low = BigInt(this.view.getUint32(this.cursor, true));
-    const high = BigInt(this.view.getUint32(this.cursor + 4, true));
+    const high = BigInt(this.view.getInt32(this.cursor + 4, true));
     this.cursor += 8;
-    return low + (high << 32n);
+    return (high << 32n) | low;
   }
 
   public readUint64(): bigint {
-    return this.readInt64();
+    const low = BigInt(this.view.getUint32(this.cursor, true));
+    const high = BigInt(this.view.getUint32(this.cursor + 4, true));
+    this.cursor += 8;
+    return (high << 32n) | low;
   }
 
   public readVarint32(): number {
@@ -875,7 +878,7 @@ export const buildWitnessUpdateOp = (
     }
     data.props.push([key, serialize(type, props[key])]);
   }
-  data.props.sort((a, b) => a[0].localeCompare(b[0]));
+  data.props.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return ["witness_set_properties", data];
 };
 
@@ -966,6 +969,14 @@ export const operationOrders = {
   system_warning: 82,
   fill_recurrent_transfer: 83,
   failed_recurrent_transfer: 84,
+  limit_order_cancelled: 85,
+  producer_missed: 86,
+  proposal_fee: 87,
+  collateralized_convert_immediate_conversion: 88,
+  escrow_approved: 89,
+  escrow_rejected: 90,
+  proxy_cleared: 91,
+  declined_voting_rights: 92,
 };
 
 /**

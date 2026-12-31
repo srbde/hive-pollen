@@ -43,8 +43,8 @@ export const OP = {
   escrow_transfer: 1n << 27n, // ?
   escrow_dispute: 1n << 28n, // ?
   escrow_release: 1n << 29n, // ?
-  escrow_approve: 1n << 30n, // ?
-  transfer_to_savings: 1n << 32n, // ✅ (gap at 31 = pow2?)
+  escrow_approve: 1n << 31n, // ?
+  transfer_to_savings: 1n << 32n, // ✅
   transfer_from_savings: 1n << 33n, // ✅
   cancel_transfer_from_savings: 1n << 34n, // ?
   custom_binary: 1n << 35n, // ?

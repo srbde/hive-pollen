@@ -1,8 +1,8 @@
 import { describe, it, beforeAll, beforeEach, afterAll, afterEach, expect, vi } from "vitest";
 
 import assert from "assert";
-import { Types, Serializer, HexBuffer, utils } from "../src/index.js";
-const { BinaryWriter } = utils;
+import { Types, Serializer, HexBuffer, OP, opFilter, utils } from "../src/index.js";
+const { BinaryReader, BinaryWriter, makeBitMaskFilter, operationOrders } = utils;
 
 /*
  Serializer tests in the format:
@@ -102,5 +102,80 @@ describe("serializers", function () {
     };
 
     assert.equal(serialize(Types.Authority, unsortedAuth), serialize(Types.Authority, sortedAuth));
+  });
+
+  it("witness_set_properties sorts props in byte order", function () {
+    // Byte order: "Z" (0x5a) < "_" (0x5f) < "a" (0x61), whereas localeCompare orders "_" < "a" < "Z"
+    const sortedOp = [
+      "witness_set_properties",
+      {
+        owner: "alice",
+        props: [
+          ["Z", "03"],
+          ["_k", "02"],
+          ["a", "01"],
+        ],
+        extensions: [],
+      },
+    ];
+    const unsortedOp = [
+      "witness_set_properties",
+      {
+        owner: "alice",
+        props: [
+          ["a", "01"],
+          ["_k", "02"],
+          ["Z", "03"],
+        ],
+        extensions: [],
+      },
+    ];
+
+    assert.equal(serialize(Types.Operation, unsortedOp), serialize(Types.Operation, sortedOp));
+  });
+
+  it("Int64 and UInt64 serializers accept bigint, string, and number", function () {
+    const intWriter = new BinaryWriter();
+    Types.Int64(intWriter, -9007199254740993n);
+    Types.Int64(intWriter, "-1");
+    Types.Int64(intWriter, 42);
+    assert.equal(
+      Buffer.from(intWriter.getBuffer()).toString("hex"),
+      "ffffffffffffdfff" + "ffffffffffffffff" + "2a00000000000000",
+    );
+
+    const uintWriter = new BinaryWriter();
+    Types.UInt64(uintWriter, 9007199254740993n);
+    Types.UInt64(uintWriter, "18446744073709551615");
+    Types.UInt64(uintWriter, 42);
+    assert.equal(
+      Buffer.from(uintWriter.getBuffer()).toString("hex"),
+      "0100000000002000" + "ffffffffffffffff" + "2a00000000000000",
+    );
+  });
+
+  it("BinaryReader.readInt64 round-trips negative int64 while readUint64 remains unsigned", function () {
+    const writer = new BinaryWriter();
+    writer.writeInt64(-1n);
+    writer.writeInt64(-9007199254740993n);
+    writer.writeUint64(0xffffffffffffffffn);
+    writer.writeUint64(9007199254740993n);
+
+    const reader = new BinaryReader(writer.getBuffer());
+    assert.equal(reader.readInt64(), -1n);
+    assert.equal(reader.readInt64(), -9007199254740993n);
+    assert.equal(reader.readUint64(), 0xffffffffffffffffn);
+    assert.equal(reader.readUint64(), 9007199254740993n);
+  });
+
+  it("OP.escrow_approve and declined_voting_rights bitmask filters match protocol bit positions", function () {
+    assert.equal(OP.escrow_approve, 1n << 31n);
+
+    const mask = makeBitMaskFilter([operationOrders.declined_voting_rights]);
+    assert.deepEqual(mask, [null, "268435456"]);
+
+    const [low, high] = opFilter(OP.declined_voting_rights);
+    assert.deepEqual([low, high], [0n, 268435456n]);
+    assert.deepEqual([BigInt(mask[0] ?? 0), BigInt(mask[1] ?? 0)], [low, high]);
   });
 });
