@@ -505,7 +505,9 @@ export function shouldFailover(error: unknown): boolean {
       return true;
     }
     const msg =
-      typeof error === "object" && "message" in error && typeof (error as { message: unknown }).message === "string"
+      typeof error === "object" &&
+      "message" in error &&
+      typeof (error as { message: unknown }).message === "string"
         ? (error as { message: string }).message
         : "";
     return /database lock|HTTP 429|HTTP 503/i.test(msg);
@@ -578,8 +580,19 @@ export async function retryingFetch(
       : fetchTimeout
         ? fetchTimeout(nodesTriedInRound)
         : (optsTimeout ?? (timeout > 0 ? timeout : 30_000));
-    const attemptTimeoutMs =
-      timeout > 0 && rawAttemptTimeout > 0 ? Math.min(rawAttemptTimeout, timeout) : rawAttemptTimeout;
+    let attemptTimeoutMs =
+      timeout > 0 && rawAttemptTimeout > 0
+        ? Math.min(rawAttemptTimeout, timeout)
+        : rawAttemptTimeout;
+
+    if (totalNodes === 1 && timeout > 0 && nodesTriedInRound > 0) {
+      const remainingMs = timeout - (Date.now() - startTime);
+      if (remainingMs <= 0) {
+        throw lastError;
+      }
+      attemptTimeoutMs =
+        attemptTimeoutMs > 0 ? Math.min(attemptTimeoutMs, remainingMs) : remainingMs;
+    }
 
     let timedOut = false;
 
@@ -767,10 +780,14 @@ export async function retryingFetch(
           );
         }
       } else {
-        if (timeout !== 0 && Date.now() - startTime >= timeout) {
-          throw error;
+        const delay = backoff(nodesTriedInRound++);
+        if (timeout !== 0) {
+          const elapsed = Date.now() - startTime;
+          if (elapsed >= timeout || delay >= timeout - elapsed) {
+            throw error;
+          }
         }
-        await sleep(backoff(nodesTriedInRound++));
+        await sleep(delay);
       }
     }
   }

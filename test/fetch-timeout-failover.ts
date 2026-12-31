@@ -95,7 +95,10 @@ describe("fetch timeout and failover", () => {
     });
 
     it("ignores numeric DOMException codes and handles TimeoutError / AbortError cleanly", () => {
-      const timeoutDomErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const timeoutDomErr = new DOMException(
+        "The operation was aborted due to timeout",
+        "TimeoutError",
+      );
       const abortDomErr = new DOMException("This operation was aborted", "AbortError");
 
       expect(typeof timeoutDomErr.code).toBe("number");
@@ -262,9 +265,9 @@ describe("fetch timeout and failover", () => {
 
     const client = new Client([blackhole.url, secondNode.url], { timeout: 500 });
     const start = Date.now();
-    await expect(
-      client.call("condenser_api", "broadcast_transaction", [{}]),
-    ).rejects.toThrow(/timed out/i);
+    await expect(client.call("condenser_api", "broadcast_transaction", [{}])).rejects.toThrow(
+      /timed out/i,
+    );
     const elapsed = Date.now() - start;
 
     expect(elapsed).toBeLessThan(2000);
@@ -332,5 +335,50 @@ describe("fetch timeout and failover", () => {
     expect(elapsed).toBeLessThan(1500);
     expect(blackhole.requestCount()).toBe(1);
     expect(healthy.requestCount()).toBe(1);
+  });
+
+  it("caps single-node retry attempt timeout to remaining overall timeout budget", async () => {
+    let calls = 0;
+    const slowFailThenHang = await createTrackedServer((_req, res) => {
+      calls++;
+      if (calls === 1) {
+        setTimeout(() => {
+          res.writeHead(503, { "Content-Type": "text/plain" });
+          res.end("Service Unavailable");
+        }, 250);
+      }
+      // Subsequent attempts hang forever
+    });
+    closers.push(slowFailThenHang.close);
+
+    const client = new Client(slowFailThenHang.url, {
+      timeout: 500,
+      backoff: () => 25,
+    });
+    const start = Date.now();
+    await expect(client.call("condenser_api", "get_config")).rejects.toThrow(/timed out/i);
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(700);
+    expect(slowFailThenHang.requestCount()).toBe(2);
+  });
+
+  it("does not sleep past overall timeout on single-node retry when backoff exceeds remaining budget", async () => {
+    const slowFailThenHang = await createTrackedServer((_req, res) => {
+      setTimeout(() => {
+        res.writeHead(503, { "Content-Type": "text/plain" });
+        res.end("Service Unavailable");
+      }, 250);
+    });
+    closers.push(slowFailThenHang.close);
+
+    // Default backoff (>= 500ms) exceeds the ~250ms remaining budget after the first failure
+    const client = new Client(slowFailThenHang.url, { timeout: 500 });
+    const start = Date.now();
+    await expect(client.call("condenser_api", "get_config")).rejects.toThrow(/HTTP 503/);
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(450);
+    expect(slowFailThenHang.requestCount()).toBe(1);
   });
 });
