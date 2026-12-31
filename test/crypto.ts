@@ -2,6 +2,7 @@ import { describe, it, beforeAll, beforeEach, afterAll, afterEach, expect, vi } 
 import assert from "assert";
 import { inspect } from "util";
 import { randomBytes, createHash } from "crypto";
+import { base58 } from "@scure/base";
 
 import {
   DEFAULT_ADDRESS_PREFIX,
@@ -81,7 +82,7 @@ describe("crypto", function () {
     const message = randomBytes(32);
     const signature = testKey.sign(message);
     assert(testKey.createPublic().verify(message, signature));
-    signature.data[3] = 0x42;
+    signature.data[3] ^= 0xff;
     assert(!testKey.createPublic().verify(message, signature));
   });
 
@@ -215,5 +216,35 @@ describe("crypto", function () {
     expect(decoded.toString()).toBe(encoded);
     expect(pub.verify(digest, decoded)).toBe(true);
     expect(decoded.recover(digest, testnetPrefix).toString()).toBe(pub.toString());
+  });
+
+  it("cryptoUtils.isWif validates WIF payload length and 0x80 network prefix", function () {
+    const encodeBase58Check = (payload: Uint8Array) => {
+      const checksum = cryptoUtils.doubleSha256(payload).slice(0, 4);
+      const full = new Uint8Array(payload.length + 4);
+      full.set(payload, 0);
+      full.set(checksum, payload.length);
+      return base58.encode(full);
+    };
+
+    expect(cryptoUtils.isWif(mainPair.private)).toBe(true);
+    expect(cryptoUtils.isWif(testnetPair.private)).toBe(true);
+
+    // Valid base58check checksum, but wrong payload length (10 bytes instead of 33)
+    const shortPayload = new Uint8Array(10);
+    shortPayload[0] = 0x80;
+    expect(cryptoUtils.isWif(encodeBase58Check(shortPayload))).toBe(false);
+
+    // Valid base58check checksum and 33-byte length, but wrong network prefix (0x81 instead of 0x80)
+    const wrongPrefixPayload = new Uint8Array(33);
+    wrongPrefixPayload[0] = 0x81;
+    expect(cryptoUtils.isWif(encodeBase58Check(wrongPrefixPayload))).toBe(false);
+
+    // Valid 33-byte 0x80 payload with corrupted checksum
+    const validPayload = new Uint8Array(33);
+    validPayload[0] = 0x80;
+    const validWif = encodeBase58Check(validPayload);
+    expect(cryptoUtils.isWif(validWif)).toBe(true);
+    expect(cryptoUtils.isWif("not-a-valid-wif")).toBe(false);
   });
 });

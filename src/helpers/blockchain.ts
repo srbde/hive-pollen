@@ -220,6 +220,9 @@ export class Blockchain {
     } else if (typeof options === "number") {
       options = { from: options };
     }
+    if (options.from !== undefined && options.to !== undefined && options.to < options.from) {
+      return;
+    }
     let current = await this.getCurrentBlockNum(options.mode);
     if (options.from !== undefined && options.from > current) {
       throw new Error(`From can't be larger than current block num (${current})`);

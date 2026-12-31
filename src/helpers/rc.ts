@@ -134,8 +134,11 @@ export class RCAPI {
    * ```
    */
   public async getRCMana(username: string): Promise<Manabar> {
-    const rc_account: RCAccount = (await this.findRCAccounts([username]))[0];
-    return this.calculateRCMana(rc_account);
+    const accounts = await this.findRCAccounts([username]);
+    if (!accounts || accounts.length === 0) {
+      throw new Error(`Account not found: ${username}`);
+    }
+    return this.calculateRCMana(accounts[0]);
   }
 
   /**
@@ -159,10 +162,13 @@ export class RCAPI {
    * ```
    */
   public async getVPMana(username: string): Promise<Manabar> {
-    const account: Account = (
-      await this.client.call<Account[]>("condenser_api", "get_accounts", [[username]])
-    )[0];
-    return this.calculateVPMana(account);
+    const accounts = await this.client.call<Account[]>("condenser_api", "get_accounts", [
+      [username],
+    ]);
+    if (!accounts || accounts.length === 0) {
+      throw new Error(`Account not found: ${username}`);
+    }
+    return this.calculateVPMana(accounts[0]);
   }
 
   /**
@@ -206,8 +212,9 @@ export class RCAPI {
     max_mana: number,
     { current_mana, last_update_time }: { current_mana: any; last_update_time: any },
   ): Manabar {
-    const delta: number = Date.now() / 1000 - last_update_time;
-    current_mana = Number(current_mana) + (delta * max_mana) / 432000;
+    const delta: number = Math.max(0, Date.now() / 1000 - Number(last_update_time));
+    const regenerated = Number(current_mana) + (delta * max_mana) / 432000;
+    current_mana = max_mana > 0 ? Math.min(max_mana, Math.max(0, regenerated)) : 0;
     let percentage: number = Math.round((current_mana / max_mana) * 10000);
 
     if (!isFinite(percentage) || percentage < 0) {

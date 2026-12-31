@@ -352,7 +352,10 @@ export function getVests(account: Account, subtract_delegated = true, add_receiv
   const vests_delegated: Asset = Asset.from(account.delegated_vesting_shares);
   const vests_received: Asset = Asset.from(account.received_vesting_shares);
   const withdraw_rate: Asset = Asset.from(account.vesting_withdraw_rate);
-  const already_withdrawn = (Number(account.to_withdraw) - Number(account.withdrawn)) / 1000000;
+  const already_withdrawn = Math.max(
+    0,
+    (Number(account.to_withdraw) - Number(account.withdrawn)) / 1000000,
+  );
   const withdraw_vests = Math.min(withdraw_rate.amount, already_withdrawn);
   vests = vests.subtract(withdraw_vests);
 

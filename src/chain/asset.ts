@@ -92,17 +92,13 @@ function symbolPrecision(symbol: AssetSymbol): number {
 
 function parseSatoshis(amountString: string, precision: number): bigint {
   const trimmed = amountString.trim();
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))$/.exec(trimmed);
   if (!match) {
-    const num = Number.parseFloat(trimmed);
-    if (!Number.isFinite(num)) {
-      throw new Error(`Invalid asset amount: ${amountString}`);
-    }
-    return BigInt(Math.round(num * Math.pow(10, precision)));
+    throw new Error(`Invalid asset amount: ${amountString}`);
   }
   const neg = match[1] === "-";
-  const intPart = match[2];
-  const fracRaw = match[3] || "";
+  const intPart = match[2] || "0";
+  const fracRaw = match[3] ?? match[4] ?? "";
   let fracPart: string;
   let carry = 0n;
   if (fracRaw.length <= precision) {
@@ -149,12 +145,19 @@ export class Asset {
    * ```
    */
   public static fromString(string: string, expectedSymbol?: AssetSymbol) {
-    const [amountString, symbol] = string.split(" ");
+    const parts = string.split(" ");
+    if (parts.length !== 2) {
+      throw new Error(`Invalid asset string: ${string}`);
+    }
+    const [amountString, symbol] = parts;
     if (!["HIVE", "VESTS", "HBD", "TESTS", "TBD", "SBD", "STEEM"].includes(symbol)) {
       throw new Error(`Invalid asset symbol: ${symbol}`);
     }
     if (expectedSymbol && symbol !== expectedSymbol) {
       throw new Error(`Invalid asset, expected symbol: ${expectedSymbol} got: ${symbol}`);
+    }
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(amountString)) {
+      throw new Error(`Invalid asset amount: ${amountString}`);
     }
     const amount = Number.parseFloat(amountString);
     if (!Number.isFinite(amount)) {
@@ -214,7 +217,7 @@ export class Asset {
    */
   public static min(a: Asset, b: Asset) {
     assert(a.symbol === b.symbol, "can not compare assets with different symbols");
-    return a.amount < b.amount ? a : b;
+    return a.toSatoshis() < b.toSatoshis() ? a : b;
   }
 
   /**
@@ -234,7 +237,7 @@ export class Asset {
    */
   public static max(a: Asset, b: Asset) {
     assert(a.symbol === b.symbol, "can not compare assets with different symbols");
-    return a.amount > b.amount ? a : b;
+    return a.toSatoshis() > b.toSatoshis() ? a : b;
   }
 
   /**
@@ -297,7 +300,20 @@ export class Asset {
    * ```
    */
   public toString(): string {
-    return `${this.amount.toFixed(this.getPrecision())} ${this.symbol}`;
+    const precision = this.getPrecision();
+    if (this._satoshis !== undefined) {
+      const neg = this._satoshis < 0n;
+      const abs = neg ? -this._satoshis : this._satoshis;
+      const sign = neg ? "-" : "";
+      if (precision === 0) {
+        return `${sign}${abs.toString()} ${this.symbol}`;
+      }
+      const scale = 10n ** BigInt(precision);
+      const intPart = abs / scale;
+      const fracPart = (abs % scale).toString().padStart(precision, "0");
+      return `${sign}${intPart.toString()}.${fracPart} ${this.symbol}`;
+    }
+    return `${this.amount.toFixed(precision)} ${this.symbol}`;
   }
 
   /**
@@ -317,6 +333,10 @@ export class Asset {
   public add(amount: Asset | string | number): Asset {
     const other = Asset.from(amount, this.symbol);
     assert(this.symbol === other.symbol, "can not add with different symbols");
+    if (this._satoshis !== undefined || other._satoshis !== undefined) {
+      const satoshis = this.toSatoshis() + other.toSatoshis();
+      return new Asset(Number(satoshis) / 10 ** this.getPrecision(), this.symbol, satoshis);
+    }
     return new Asset(this.amount + other.amount, this.symbol);
   }
 
@@ -337,6 +357,10 @@ export class Asset {
   public subtract(amount: Asset | string | number): Asset {
     const other = Asset.from(amount, this.symbol);
     assert(this.symbol === other.symbol, "can not subtract with different symbols");
+    if (this._satoshis !== undefined || other._satoshis !== undefined) {
+      const satoshis = this.toSatoshis() - other.toSatoshis();
+      return new Asset(Number(satoshis) / 10 ** this.getPrecision(), this.symbol, satoshis);
+    }
     return new Asset(this.amount - other.amount, this.symbol);
   }
 

@@ -28,7 +28,7 @@ export async function createAccount(): Promise<{
   const username = `pollen-${randomString(9)}`;
 
   // Create testnet account and delegate to it
-  const client = Client.testnet({ agent });
+  const client = Client.testnet({ agent, timeout: 5000 });
   const ops = {
     creator: "initminer",
     username,

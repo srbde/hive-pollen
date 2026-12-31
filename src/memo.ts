@@ -104,7 +104,7 @@ const decode = (private_key: PrivateKey | string, memo: string): string => {
   const reader = new BinaryReader(decrypted);
   try {
     return "#" + reader.readString();
-  } catch (e: any) {
+  } catch {
     // Sender did not length-prefix the memo
     return "#" + new TextDecoder().decode(decrypted);
   }

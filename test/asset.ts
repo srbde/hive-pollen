@@ -33,6 +33,18 @@ describe("asset", function () {
       Asset.from("99.999999 VESTS").add("0.000001 VESTS").toString(),
       "100.000000 VESTS",
     );
+    assert.equal(
+      Asset.from("9007199254.740993 VESTS").add("0.000001 VESTS").toString(),
+      "9007199254.740994 VESTS",
+    );
+    assert.equal(
+      Asset.from("9007199254.740994 VESTS").subtract("0.000001 VESTS").toString(),
+      "9007199254.740993 VESTS",
+    );
+    assert.equal(Asset.from("0.000 HIVE").subtract("0.500 HIVE").toString(), "-0.500 HIVE");
+    assert.equal(Asset.from("0.000 HIVE").subtract("0.001 HIVE").toString(), "-0.001 HIVE");
+    assert.equal(Asset.from("-0.500 HIVE").toString(), "-0.500 HIVE");
+    assert.equal(Asset.from("-0.001 HIVE").toString(), "-0.001 HIVE");
     assert.throws(() => Asset.fromString("100.000 HIVE").subtract("100.000000 VESTS"));
     assert.throws(() => Asset.from(100, "VESTS").add(a));
     assert.throws(() => Asset.from(100).add("1.000000 VESTS"));
@@ -45,11 +57,31 @@ describe("asset", function () {
     assert.equal(Asset.min(b, a), a);
     assert.equal(Asset.max(a, b), b);
     assert.equal(Asset.max(b, a), b);
+
+    // Above 2^53 where float64 amount collapses (both have amount === 9007199254740992)
+    const bigLow = Asset.from("9007199254740992.000 HIVE");
+    const bigHigh = Asset.from("9007199254740993.000 HIVE");
+    assert.equal(Asset.min(bigLow, bigHigh), bigLow);
+    assert.equal(Asset.min(bigHigh, bigLow), bigLow);
+    assert.equal(Asset.max(bigLow, bigHigh), bigHigh);
+    assert.equal(Asset.max(bigHigh, bigLow), bigHigh);
+  });
+
+  it("should preserve precision for trailing-dot and leading-dot amounts", function () {
+    const trailing = Asset.fromString("9007199254740993. HIVE");
+    assert.equal(trailing.toSatoshis(), 9007199254740993000n);
+    assert.equal(trailing.toString(), "9007199254740993.000 HIVE");
+
+    const leading = Asset.fromString(".500 HIVE");
+    assert.equal(leading.toSatoshis(), 500n);
+    assert.equal(leading.toString(), "0.500 HIVE");
   });
 
   it("should throw on invalid values", function () {
     assert.throws(() => Asset.fromString("1.000 SNACKS"));
     assert.throws(() => Asset.fromString("I LIKE TURT 0.42"));
+    assert.throws(() => Asset.fromString("1.000abc HIVE"));
+    assert.throws(() => Asset.fromString("1.000 HIVE extra"));
     assert.throws(() => Asset.fromString("Infinity HIVE"));
     assert.throws(() => Asset.fromString("..0 HIVE"));
     assert.throws(() => Asset.from("..0 HIVE"));

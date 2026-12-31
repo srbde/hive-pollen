@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { utils } from "../src/index.js";
+import { getVests, utils } from "../src/index.js";
 
 describe("misc", function () {
   describe("iteratorStream", function () {
@@ -55,6 +55,20 @@ describe("misc", function () {
       }
 
       expect(sawError).toBe(true);
+    });
+  });
+
+  describe("getVests", function () {
+    it("clamps already_withdrawn at 0 when to_withdraw < withdrawn", function () {
+      const account: any = {
+        vesting_shares: "100.000000 VESTS",
+        delegated_vesting_shares: "10.000000 VESTS",
+        received_vesting_shares: "5.000000 VESTS",
+        vesting_withdraw_rate: "2.000000 VESTS",
+        to_withdraw: 1_000_000,
+        withdrawn: 5_000_000,
+      };
+      expect(getVests(account)).toBe(95);
     });
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@srbde/pollen",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Modern, secure, and zero-dependency TypeScript SDK for the Hive blockchain",
   "keywords": [
     "blockchain",
@@ -52,15 +52,15 @@
   },
   "scripts": {
     "prebuild": "mkdir -p lib dist docs",
-    "build:version": "echo \"export default '$npm_package_version';\" > src/version.ts",
-    "build:node": "tsc -p tsconfig.json --outDir lib && pnpm run build:version",
+    "build:version": "printf 'export default \"%s\";\\n' \"$npm_package_version\" > src/version.ts",
+    "build:node": "pnpm run build:version && tsc -p tsconfig.json --outDir lib",
     "build:browser": "esbuild src/index-browser.ts --bundle --minify --sourcemap --platform=browser --format=iife --global-name=pollen --outfile=dist/pollen.js --define:global=window --define:process.env.NODE_ENV='\"production\"' && esbuild src/index-browser.ts --bundle --minify --sourcemap --platform=browser --format=esm --outfile=dist/pollen.mjs --define:global=window --define:process.env.NODE_ENV='\"production\"' && gzip -9 -f -c dist/pollen.js > dist/pollen.js.gz",
     "build:types": "dts-bundle-generator --no-banner -o dist/pollen.d.ts src/index-node.ts",
     "build": "pnpm run build:node && pnpm run build:browser && pnpm run build:types",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
-    "lint": "oxlint src/**/*.ts",
-    "format": "oxfmt src/**/*.ts",
+    "lint": "oxlint src",
+    "format": "oxfmt src",
     "docs:api": "typedoc --plugin typedoc-plugin-markdown --out docs/api src --entryFileName index.md --readme none",
     "docs:dev": "vitepress dev docs",
     "docs:build": "pnpm run docs:api && vitepress build docs",

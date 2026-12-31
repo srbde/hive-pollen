@@ -362,13 +362,16 @@ export class BinaryReader {
 
   public readInt64(): bigint {
     const low = BigInt(this.view.getUint32(this.cursor, true));
-    const high = BigInt(this.view.getUint32(this.cursor + 4, true));
+    const high = BigInt(this.view.getInt32(this.cursor + 4, true));
     this.cursor += 8;
-    return low + (high << 32n);
+    return (high << 32n) | low;
   }
 
   public readUint64(): bigint {
-    return this.readInt64();
+    const low = BigInt(this.view.getUint32(this.cursor, true));
+    const high = BigInt(this.view.getUint32(this.cursor + 4, true));
+    this.cursor += 8;
+    return (high << 32n) | low;
   }
 
   public readVarint32(): number {
@@ -505,7 +508,9 @@ export function shouldFailover(error: unknown): boolean {
       return true;
     }
     const msg =
-      typeof error === "object" && "message" in error && typeof (error as { message: unknown }).message === "string"
+      typeof error === "object" &&
+      "message" in error &&
+      typeof (error as { message: unknown }).message === "string"
         ? (error as { message: string }).message
         : "";
     return /database lock|HTTP 429|HTTP 503/i.test(msg);
@@ -578,15 +583,27 @@ export async function retryingFetch(
       : fetchTimeout
         ? fetchTimeout(nodesTriedInRound)
         : (optsTimeout ?? (timeout > 0 ? timeout : 30_000));
-    const attemptTimeoutMs =
-      timeout > 0 && rawAttemptTimeout > 0 ? Math.min(rawAttemptTimeout, timeout) : rawAttemptTimeout;
+    let attemptTimeoutMs =
+      timeout > 0 && rawAttemptTimeout > 0
+        ? Math.min(rawAttemptTimeout, timeout)
+        : rawAttemptTimeout;
+
+    if (totalNodes === 1 && timeout > 0 && nodesTriedInRound > 0) {
+      const remainingMs = timeout - (Date.now() - startTime);
+      if (remainingMs <= 0) {
+        throw lastError;
+      }
+      attemptTimeoutMs =
+        attemptTimeoutMs > 0 ? Math.min(attemptTimeoutMs, remainingMs) : remainingMs;
+    }
 
     let timedOut = false;
+    let skipFailureRecord = false;
 
     try {
       if (healthTracker && healthTracker.isRateLimited(node)) {
         lastError = new Error(`Node ${node} is rate-limited, skipping`);
-        if (healthTracker && api) healthTracker.recordFailure(node, api);
+        skipFailureRecord = true;
         throw lastError;
       }
 
@@ -647,25 +664,41 @@ export async function retryingFetch(
         if (!response.ok) {
           if (response.status === 429) {
             const retryAfterHeader = response.headers?.get?.("retry-after");
-            const retryAfterSec = retryAfterHeader ? parseInt(retryAfterHeader, 10) : undefined;
-            if (healthTracker) {
-              healthTracker.recordRateLimit(
-                node,
-                !isNaN(retryAfterSec as number) ? retryAfterSec : undefined,
-              );
+            let retryAfterSec: number | undefined;
+            if (retryAfterHeader) {
+              const trimmed = retryAfterHeader.trim();
+              if (/^\d+$/.test(trimmed)) {
+                retryAfterSec = Number.parseInt(trimmed, 10);
+              } else {
+                const parsedDateMs = Date.parse(trimmed);
+                if (!Number.isNaN(parsedDateMs)) {
+                  const deltaSec = Math.ceil((parsedDateMs - Date.now()) / 1000);
+                  if (deltaSec > 0) {
+                    retryAfterSec = deltaSec;
+                  }
+                }
+              }
             }
+            if (healthTracker) {
+              healthTracker.recordRateLimit(node, retryAfterSec);
+            }
+            skipFailureRecord = true;
             throw new Error(`HTTP 429: Too Many Requests`);
           }
 
           if (response.status === 503) {
-            if (healthTracker && api) healthTracker.recordFailure(node, api);
             throw new Error(`HTTP 503: Service Temporarily Unavailable`);
           }
 
           try {
             const bodyText = await response.text();
             const resJson = JSON.parse(bodyText);
-            if (resJson.jsonrpc === "2.0") {
+            if (
+              resJson &&
+              typeof resJson === "object" &&
+              !Array.isArray(resJson) &&
+              resJson.jsonrpc === "2.0"
+            ) {
               if (healthTracker && api) healthTracker.recordSuccess(node, api);
               return { response: resJson, currentAddress: node };
             }
@@ -683,6 +716,10 @@ export async function retryingFetch(
         if (callerSignal && onCallerAbort) {
           callerSignal.removeEventListener("abort", onCallerAbort);
         }
+      }
+
+      if (!responseJson || typeof responseJson !== "object" || Array.isArray(responseJson)) {
+        throw new Error("Invalid JSON-RPC response");
       }
 
       if (healthTracker && api) {
@@ -707,7 +744,7 @@ export async function retryingFetch(
         throw error;
       }
 
-      if (healthTracker && api) {
+      if (healthTracker && api && !skipFailureRecord) {
         healthTracker.recordFailure(node, api);
       }
 
@@ -767,10 +804,14 @@ export async function retryingFetch(
           );
         }
       } else {
-        if (timeout !== 0 && Date.now() - startTime >= timeout) {
-          throw error;
+        const delay = backoff(nodesTriedInRound++);
+        if (timeout !== 0) {
+          const elapsed = Date.now() - startTime;
+          if (elapsed >= timeout || delay >= timeout - elapsed) {
+            throw error;
+          }
         }
-        await sleep(backoff(nodesTriedInRound++));
+        await sleep(delay);
       }
     }
   }
@@ -837,7 +878,7 @@ export const buildWitnessUpdateOp = (
     }
     data.props.push([key, serialize(type, props[key])]);
   }
-  data.props.sort((a, b) => a[0].localeCompare(b[0]));
+  data.props.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return ["witness_set_properties", data];
 };
 
@@ -928,6 +969,14 @@ export const operationOrders = {
   system_warning: 82,
   fill_recurrent_transfer: 83,
   failed_recurrent_transfer: 84,
+  limit_order_cancelled: 85,
+  producer_missed: 86,
+  proposal_fee: 87,
+  collateralized_convert_immediate_conversion: 88,
+  escrow_approved: 89,
+  escrow_rejected: 90,
+  proxy_cleared: 91,
+  declined_voting_rights: 92,
 };
 
 /**

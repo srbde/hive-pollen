@@ -59,4 +59,86 @@ describe("rc_api", function () {
     bar = client.rc.calculateRCMana(rc_account);
     assert(bar.percentage >= 1000 && bar.percentage < 1100);
   });
+
+  it("getRCMana and getVPMana throw Account not found on empty RPC results", async function () {
+    const testClient = new Client("https://api.hive.blog", { timeout: 5000 });
+    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}"));
+      const result = parsed.method === "rc_api.find_rc_accounts" ? { rc_accounts: [] } : [];
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result }), { status: 200 }),
+      );
+    });
+
+    try {
+      await expect(testClient.rc.getRCMana("nonexistent-user")).rejects.toThrow(
+        "Account not found: nonexistent-user",
+      );
+      await expect(testClient.rc.getVPMana("nonexistent-user")).rejects.toThrow(
+        "Account not found: nonexistent-user",
+      );
+    } finally {
+      mockFetch.mockRestore();
+    }
+  });
+
+  it("clamps clock skew and current_mana to [0, max_mana] in manabar calculations", function () {
+    const futureTime = Math.floor(Date.now() / 1000) + 3600;
+
+    // Future last_update_time must not produce negative regeneration
+    const skewRc = client.rc.calculateRCMana({
+      account: "skew",
+      rc_manabar: { current_mana: "500000", last_update_time: futureTime },
+      max_rc_creation_adjustment: { amount: "0", precision: 3, nai: "@@000000021" },
+      max_rc: "1000000",
+    });
+    assert.equal(skewRc.current_mana, 500000);
+    assert.equal(skewRc.max_mana, 1000000);
+    assert.equal(skewRc.percentage, 5000);
+
+    // Over-full current_mana must clamp to max_mana
+    const cappedRc = client.rc.calculateRCMana({
+      account: "capped",
+      rc_manabar: { current_mana: "1500000", last_update_time: futureTime },
+      max_rc_creation_adjustment: { amount: "0", precision: 3, nai: "@@000000021" },
+      max_rc: "1000000",
+    });
+    assert.equal(cappedRc.current_mana, 1000000);
+    assert.equal(cappedRc.percentage, 10000);
+
+    // Negative current_mana must clamp to 0
+    const negativeRc = client.rc.calculateRCMana({
+      account: "negative",
+      rc_manabar: { current_mana: "-500", last_update_time: futureTime },
+      max_rc_creation_adjustment: { amount: "0", precision: 3, nai: "@@000000021" },
+      max_rc: "1000000",
+    });
+    assert.equal(negativeRc.current_mana, 0);
+    assert.equal(negativeRc.percentage, 0);
+
+    // Zero max_mana clamps current_mana and percentage to 0
+    const zeroMaxRc = client.rc.calculateRCMana({
+      account: "zero",
+      rc_manabar: { current_mana: "100", last_update_time: futureTime },
+      max_rc_creation_adjustment: { amount: "0", precision: 3, nai: "@@000000021" },
+      max_rc: "0",
+    });
+    assert.equal(zeroMaxRc.current_mana, 0);
+    assert.equal(zeroMaxRc.percentage, 0);
+
+    // VP manabar also clamps future clock skew and upper bound
+    const skewVp = client.rc.calculateVPMana({
+      name: "skewvp",
+      voting_manabar: { current_mana: 50_000_000, last_update_time: futureTime },
+      vesting_shares: "100.000000 VESTS",
+      delegated_vesting_shares: "0.000000 VESTS",
+      received_vesting_shares: "0.000000 VESTS",
+      vesting_withdraw_rate: "0.000000 VESTS",
+      to_withdraw: 0,
+      withdrawn: 0,
+    } as any);
+    assert.equal(skewVp.current_mana, 50_000_000);
+    assert.equal(skewVp.max_mana, 100_000_000);
+    assert.equal(skewVp.percentage, 5000);
+  });
 });

@@ -79,7 +79,7 @@ const Int32Serializer = (buffer: BinaryWriter, data: number) => {
   buffer.writeInt32(data);
 };
 
-const Int64Serializer = (buffer: BinaryWriter, data: number) => {
+const Int64Serializer = (buffer: BinaryWriter, data: number | string | bigint) => {
   buffer.writeInt64(data);
 };
 
@@ -95,7 +95,7 @@ const UInt32Serializer = (buffer: BinaryWriter, data: number) => {
   buffer.writeUint32(data);
 };
 
-const UInt64Serializer = (buffer: BinaryWriter, data: number) => {
+const UInt64Serializer = (buffer: BinaryWriter, data: number | string | bigint) => {
   buffer.writeUint64(data);
 };
 
@@ -575,7 +575,12 @@ OperationSerializers.witness_update = OperationDataSerializer(11, [
 
 OperationSerializers.witness_set_properties = OperationDataSerializer(42, [
   ["owner", StringSerializer],
-  ["props", FlatMapSerializer(StringSerializer, VariableBinarySerializer)],
+  [
+    "props",
+    FlatMapSerializer(StringSerializer, VariableBinarySerializer, (a: string, b: string) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    ),
+  ],
   ["extensions", ArraySerializer(VoidSerializer)],
 ]);
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import http from "node:http";
 import net from "node:net";
-import { Client, utils } from "../src/index.js";
+import { Client, NodeHealthTracker, utils } from "../src/index.js";
 
 function createTrackedServer(
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
@@ -95,7 +95,10 @@ describe("fetch timeout and failover", () => {
     });
 
     it("ignores numeric DOMException codes and handles TimeoutError / AbortError cleanly", () => {
-      const timeoutDomErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const timeoutDomErr = new DOMException(
+        "The operation was aborted due to timeout",
+        "TimeoutError",
+      );
       const abortDomErr = new DOMException("This operation was aborted", "AbortError");
 
       expect(typeof timeoutDomErr.code).toBe("number");
@@ -262,13 +265,258 @@ describe("fetch timeout and failover", () => {
 
     const client = new Client([blackhole.url, secondNode.url], { timeout: 500 });
     const start = Date.now();
-    await expect(
-      client.call("condenser_api", "broadcast_transaction", [{}]),
-    ).rejects.toThrow(/timed out/i);
+    await expect(client.call("condenser_api", "broadcast_transaction", [{}])).rejects.toThrow(
+      /timed out/i,
+    );
     const elapsed = Date.now() - start;
 
     expect(elapsed).toBeLessThan(2000);
     expect(blackhole.requestCount()).toBe(1);
     expect(secondNode.requestCount()).toBe(0);
+  });
+
+  it("respects ClientOptions.timeout on slow-but-healthy reads instead of aborting at 500ms (issue #9)", async () => {
+    const slowHealthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { head_block_number: 123 } }),
+          );
+        }, 900);
+      });
+    });
+    closers.push(slowHealthy.close);
+
+    const client = new Client(slowHealthy.url, { timeout: 5000 });
+    const result = await client.call<{ head_block_number: number }>(
+      "condenser_api",
+      "get_dynamic_global_properties",
+    );
+
+    expect(result).toEqual({ head_block_number: 123 });
+    expect(slowHealthy.requestCount()).toBe(1);
+  });
+
+  it("supports custom ClientOptions.fetchTimeout for progressive per-attempt read timeouts", async () => {
+    const blackhole = await createTrackedServer((_req, _res) => {
+      // Intentionally hang forever
+    });
+    closers.push(blackhole.close);
+
+    const healthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { ok: true } }));
+      });
+    });
+    closers.push(healthy.close);
+
+    const seenTries: number[] = [];
+    const client = new Client([blackhole.url, healthy.url], {
+      timeout: 5000,
+      fetchTimeout: (tries) => {
+        seenTries.push(tries);
+        return (tries + 1) * 200;
+      },
+    });
+    const start = Date.now();
+    const result = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+    const elapsed = Date.now() - start;
+
+    expect(result).toEqual({ ok: true });
+    expect(seenTries).toEqual([0, 1]);
+    expect(elapsed).toBeLessThan(1500);
+    expect(blackhole.requestCount()).toBe(1);
+    expect(healthy.requestCount()).toBe(1);
+  });
+
+  it("caps single-node retry attempt timeout to remaining overall timeout budget", async () => {
+    let calls = 0;
+    const slowFailThenHang = await createTrackedServer((_req, res) => {
+      calls++;
+      if (calls === 1) {
+        setTimeout(() => {
+          res.writeHead(503, { "Content-Type": "text/plain" });
+          res.end("Service Unavailable");
+        }, 250);
+      }
+      // Subsequent attempts hang forever
+    });
+    closers.push(slowFailThenHang.close);
+
+    const client = new Client(slowFailThenHang.url, {
+      timeout: 500,
+      backoff: () => 25,
+    });
+    const start = Date.now();
+    await expect(client.call("condenser_api", "get_config")).rejects.toThrow(/timed out/i);
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(700);
+    expect(slowFailThenHang.requestCount()).toBe(2);
+  });
+
+  it("does not sleep past overall timeout on single-node retry when backoff exceeds remaining budget", async () => {
+    const slowFailThenHang = await createTrackedServer((_req, res) => {
+      setTimeout(() => {
+        res.writeHead(503, { "Content-Type": "text/plain" });
+        res.end("Service Unavailable");
+      }, 250);
+    });
+    closers.push(slowFailThenHang.close);
+
+    // Default backoff (>= 500ms) exceeds the ~250ms remaining budget after the first failure
+    const client = new Client(slowFailThenHang.url, { timeout: 500 });
+    const start = Date.now();
+    await expect(client.call("condenser_api", "get_config")).rejects.toThrow(/HTTP 503/);
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(450);
+    expect(slowFailThenHang.requestCount()).toBe(1);
+  });
+
+  it.each([
+    { label: "null JSON", payload: "null" },
+    { label: "JSON array", payload: "[]" },
+  ])("fails over on 200 OK returning $label instead of JSON-RPC object", async ({ payload }) => {
+    const invalidJsonServer = await createTrackedServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(payload);
+    });
+    closers.push(invalidJsonServer.close);
+
+    const healthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { ok: true } }));
+      });
+    });
+    closers.push(healthy.close);
+
+    const client = new Client([invalidJsonServer.url, healthy.url], { timeout: 2000 });
+    const result = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+
+    expect(result).toEqual({ ok: true });
+    expect(invalidJsonServer.requestCount()).toBe(1);
+    expect(healthy.requestCount()).toBe(1);
+  });
+
+  it("handles non-numeric HTTP-date and invalid Retry-After headers without parsing year digits as seconds", async () => {
+    const invalidHeaderServer = await createTrackedServer((_req, res) => {
+      res.writeHead(429, {
+        "Content-Type": "text/plain",
+        "Retry-After": "2026not-a-date",
+      });
+      res.end("Too Many Requests");
+    });
+    closers.push(invalidHeaderServer.close);
+
+    const httpDateServer = await createTrackedServer((_req, res) => {
+      res.writeHead(429, {
+        "Content-Type": "text/plain",
+        "Retry-After": new Date(Date.now() + 5000).toUTCString(),
+      });
+      res.end("Too Many Requests");
+    });
+    closers.push(httpDateServer.close);
+
+    const healthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { ok: true } }));
+      });
+    });
+    closers.push(healthy.close);
+
+    const client = new Client([invalidHeaderServer.url, httpDateServer.url, healthy.url], {
+      timeout: 3000,
+      healthTrackerOptions: { defaultRateLimitMs: 50 },
+    });
+    const result = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+    expect(result).toEqual({ ok: true });
+
+    // Both nodes should initially be rate-limited; wait 120ms to distinguish
+    // defaultRateLimitMs (50ms) from invalid "2026..." (must NOT be 2026s) and valid +5s HTTP-date.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(client.healthTracker.isRateLimited(invalidHeaderServer.url)).toBe(false);
+    expect(client.healthTracker.isRateLimited(httpDateServer.url)).toBe(true);
+  });
+
+  it("counts HTTP 429 once, adds zero failures when skipping rate-limited nodes, and clears rateLimit on recordSuccess", async () => {
+    const rateLimitedNode = await createTrackedServer((_req, res) => {
+      res.writeHead(429, {
+        "Content-Type": "text/plain",
+        "Retry-After": "5",
+      });
+      res.end("Too Many Requests");
+    });
+    closers.push(rateLimitedNode.close);
+
+    const healthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { ok: true } }));
+      });
+    });
+    closers.push(healthy.close);
+
+    const client = new Client([rateLimitedNode.url, healthy.url], { timeout: 3000 });
+    const result = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+    expect(result).toEqual({ ok: true });
+
+    // 429 must increment consecutiveFailures exactly once (not double-counted via recordFailure)
+    expect(
+      client.healthTracker.getHealthSnapshot().get(rateLimitedNode.url)?.consecutiveFailures,
+    ).toBe(1);
+    expect(client.healthTracker.isRateLimited(rateLimitedNode.url)).toBe(true);
+
+    // Skipping an already rate-limited node in retryingFetch must add 0 extra failures
+    await expect(
+      utils.retryingFetch(
+        rateLimitedNode.url,
+        rateLimitedNode.url,
+        { method: "POST", body: "{}" },
+        150,
+        1,
+        false,
+        () => 25,
+        undefined,
+        { healthTracker: client.healthTracker, api: "condenser_api" },
+      ),
+    ).rejects.toThrow(/rate-limited/i);
+
+    expect(rateLimitedNode.requestCount()).toBe(1);
+    expect(
+      client.healthTracker.getHealthSnapshot().get(rateLimitedNode.url)?.consecutiveFailures,
+    ).toBe(1);
+
+    // recordSuccess must clear state.rateLimit as well as consecutiveFailures
+    client.healthTracker.recordSuccess(rateLimitedNode.url, "condenser_api");
+    expect(client.healthTracker.isRateLimited(rateLimitedNode.url)).toBe(false);
+    expect(client.healthTracker.isNodeHealthy(rateLimitedNode.url, "condenser_api")).toBe(true);
+
+    // Also verify standalone NodeHealthTracker.recordSuccess clears rateLimit directly
+    const tracker = new NodeHealthTracker();
+    tracker.recordRateLimit("https://node.example.com", 60);
+    expect(tracker.isRateLimited("https://node.example.com")).toBe(true);
+    tracker.recordSuccess("https://node.example.com", "condenser_api");
+    expect(tracker.isRateLimited("https://node.example.com")).toBe(false);
+    expect(tracker.isNodeHealthy("https://node.example.com", "condenser_api")).toBe(true);
   });
 });
