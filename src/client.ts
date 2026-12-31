@@ -184,13 +184,26 @@ export interface ClientOptions {
    */
   addressPrefix?: string;
   /**
-   * Send timeout, how long to wait in milliseconds before giving
-   * up on a rpc call. Note that this is not an exact timeout,
-   * no in-flight requests will be aborted, they will just not
-   * be retried any more past the timeout.
-   * Can be set to 0 to retry forever. Defaults to 60 * 1000 ms.
+   * Request and retry timeout in milliseconds.
+   *
+   * Used as the per-attempt abort deadline (covering both `fetch()` and reading
+   * the response body) and as the overall retry ceiling, unless overridden per
+   * read attempt by {@link fetchTimeout}.
+   * Can be set to `0` to retry without an overall deadline (individual requests
+   * still use a 30s safety timeout unless {@link fetchTimeout} is provided).
+   * Defaults to `60 * 1000` ms.
    */
   timeout?: number;
+
+  /**
+   * Optional per-attempt timeout function (in milliseconds) for non-broadcast
+   * read calls, receiving the number of attempts tried in the current round.
+   *
+   * When omitted, read attempts use {@link timeout} directly instead of a
+   * shorter hardcoded deadline. When provided, each read attempt is capped at
+   * `Math.min(fetchTimeout(tries), timeout)` when `timeout > 0`.
+   */
+  fetchTimeout?: (tries: number) => number;
 
   /**
    * Specifies the amount of times the urls (RPC nodes) should be
@@ -316,6 +329,7 @@ export class Client {
 
   private timeout: number;
   private backoff: typeof defaultBackoff;
+  private fetchTimeout?: (tries: number) => number;
 
   private failoverThreshold: number;
 
@@ -360,9 +374,10 @@ export class Client {
     assert(this.chainId.length === 32, "invalid chain id");
     this.addressPrefix = options.addressPrefix || DEFAULT_ADDRESS_PREFIX;
 
-    this.timeout = options.timeout || 60 * 1000;
+    this.timeout = options.timeout ?? 60 * 1000;
     this.backoff = options.backoff || defaultBackoff;
-    this.failoverThreshold = options.failoverThreshold || 3;
+    this.fetchTimeout = options.fetchTimeout;
+    this.failoverThreshold = options.failoverThreshold ?? 3;
     this.consoleOnFailover = options.consoleOnFailover || false;
 
     this.healthTracker = new NodeHealthTracker(options.healthTrackerOptions);
@@ -403,6 +418,8 @@ export class Client {
     if (options) {
       opts = copy(options);
       opts.agent = options.agent;
+      opts.backoff = options.backoff;
+      opts.fetchTimeout = options.fetchTimeout;
     }
 
     opts.addressPrefix = "STM";
@@ -511,12 +528,7 @@ export class Client {
     if (this.options.agent) {
       opts.agent = this.options.agent;
     }
-    let fetchTimeout: ((tries: number) => number) | undefined;
-    if (!isBroadcast) {
-      // bit of a hack to work around some nodes high error rates
-      // only effective in node.js (until timeout spec lands in browsers)
-      fetchTimeout = (tries: number) => (tries + 1) * 500;
-    }
+    const fetchTimeout = !isBroadcast ? this.fetchTimeout : undefined;
 
     const { response, currentAddress }: { response: RPCResponse; currentAddress: string } =
       await retryingFetch(

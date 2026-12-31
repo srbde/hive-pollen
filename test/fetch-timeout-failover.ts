@@ -271,4 +271,66 @@ describe("fetch timeout and failover", () => {
     expect(blackhole.requestCount()).toBe(1);
     expect(secondNode.requestCount()).toBe(0);
   });
+
+  it("respects ClientOptions.timeout on slow-but-healthy reads instead of aborting at 500ms (issue #9)", async () => {
+    const slowHealthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { head_block_number: 123 } }),
+          );
+        }, 900);
+      });
+    });
+    closers.push(slowHealthy.close);
+
+    const client = new Client(slowHealthy.url, { timeout: 5000 });
+    const result = await client.call<{ head_block_number: number }>(
+      "condenser_api",
+      "get_dynamic_global_properties",
+    );
+
+    expect(result).toEqual({ head_block_number: 123 });
+    expect(slowHealthy.requestCount()).toBe(1);
+  });
+
+  it("supports custom ClientOptions.fetchTimeout for progressive per-attempt read timeouts", async () => {
+    const blackhole = await createTrackedServer((_req, _res) => {
+      // Intentionally hang forever
+    });
+    closers.push(blackhole.close);
+
+    const healthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { ok: true } }));
+      });
+    });
+    closers.push(healthy.close);
+
+    const seenTries: number[] = [];
+    const client = new Client([blackhole.url, healthy.url], {
+      timeout: 5000,
+      fetchTimeout: (tries) => {
+        seenTries.push(tries);
+        return (tries + 1) * 200;
+      },
+    });
+    const start = Date.now();
+    const result = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+    const elapsed = Date.now() - start;
+
+    expect(result).toEqual({ ok: true });
+    expect(seenTries).toEqual([0, 1]);
+    expect(elapsed).toBeLessThan(1500);
+    expect(blackhole.requestCount()).toBe(1);
+    expect(healthy.requestCount()).toBe(1);
+  });
 });
