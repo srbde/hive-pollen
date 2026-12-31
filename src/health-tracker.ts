@@ -171,6 +171,7 @@ export class NodeHealthTracker {
     const state = this.getOrCreate(node);
     state.consecutiveFailures = 0;
     state.apiFailures.delete(api);
+    state.rateLimit = undefined;
   }
 
   /**

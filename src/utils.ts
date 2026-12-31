@@ -595,11 +595,12 @@ export async function retryingFetch(
     }
 
     let timedOut = false;
+    let skipFailureRecord = false;
 
     try {
       if (healthTracker && healthTracker.isRateLimited(node)) {
         lastError = new Error(`Node ${node} is rate-limited, skipping`);
-        if (healthTracker && api) healthTracker.recordFailure(node, api);
+        skipFailureRecord = true;
         throw lastError;
       }
 
@@ -660,25 +661,41 @@ export async function retryingFetch(
         if (!response.ok) {
           if (response.status === 429) {
             const retryAfterHeader = response.headers?.get?.("retry-after");
-            const retryAfterSec = retryAfterHeader ? parseInt(retryAfterHeader, 10) : undefined;
-            if (healthTracker) {
-              healthTracker.recordRateLimit(
-                node,
-                !isNaN(retryAfterSec as number) ? retryAfterSec : undefined,
-              );
+            let retryAfterSec: number | undefined;
+            if (retryAfterHeader) {
+              const trimmed = retryAfterHeader.trim();
+              if (/^\d+$/.test(trimmed)) {
+                retryAfterSec = Number.parseInt(trimmed, 10);
+              } else {
+                const parsedDateMs = Date.parse(trimmed);
+                if (!Number.isNaN(parsedDateMs)) {
+                  const deltaSec = Math.ceil((parsedDateMs - Date.now()) / 1000);
+                  if (deltaSec > 0) {
+                    retryAfterSec = deltaSec;
+                  }
+                }
+              }
             }
+            if (healthTracker) {
+              healthTracker.recordRateLimit(node, retryAfterSec);
+            }
+            skipFailureRecord = true;
             throw new Error(`HTTP 429: Too Many Requests`);
           }
 
           if (response.status === 503) {
-            if (healthTracker && api) healthTracker.recordFailure(node, api);
             throw new Error(`HTTP 503: Service Temporarily Unavailable`);
           }
 
           try {
             const bodyText = await response.text();
             const resJson = JSON.parse(bodyText);
-            if (resJson.jsonrpc === "2.0") {
+            if (
+              resJson &&
+              typeof resJson === "object" &&
+              !Array.isArray(resJson) &&
+              resJson.jsonrpc === "2.0"
+            ) {
               if (healthTracker && api) healthTracker.recordSuccess(node, api);
               return { response: resJson, currentAddress: node };
             }
@@ -696,6 +713,10 @@ export async function retryingFetch(
         if (callerSignal && onCallerAbort) {
           callerSignal.removeEventListener("abort", onCallerAbort);
         }
+      }
+
+      if (!responseJson || typeof responseJson !== "object" || Array.isArray(responseJson)) {
+        throw new Error("Invalid JSON-RPC response");
       }
 
       if (healthTracker && api) {
@@ -720,7 +741,7 @@ export async function retryingFetch(
         throw error;
       }
 
-      if (healthTracker && api) {
+      if (healthTracker && api && !skipFailureRecord) {
         healthTracker.recordFailure(node, api);
       }
 

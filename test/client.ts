@@ -2,7 +2,7 @@ import { describe, it, afterEach, vi } from "vitest";
 import assert from "assert";
 import http from "node:http";
 import net from "node:net";
-import { Client, utils } from "../src/index.js";
+import { Client, VERSION, utils } from "../src/index.js";
 import { TEST_NODE, agent } from "./_common.js";
 
 function createLocalRpcServer(
@@ -272,6 +272,87 @@ describe("client", function () {
       );
       assert.equal(error.info.code, 10);
       assert.equal(error.info.name, "assert_exception");
+    }
+  });
+
+  it("should send Content-Type, Accept, and User-Agent headers in Node requests", async () => {
+    let capturedHeaders: http.IncomingHttpHeaders = {};
+    const server = await createLocalRpcServer((req, body, res) => {
+      capturedHeaders = req.headers;
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: parsed.id,
+          jsonrpc: "2.0",
+          result: { ok: true },
+        }),
+      );
+    });
+    closers.push(server.close);
+
+    const localClient = new Client(server.url, { timeout: 5000 });
+    const result = await localClient.call<{ ok: boolean }>("condenser_api", "get_config");
+    assert.deepEqual(result, { ok: true });
+    assert.equal(capturedHeaders["content-type"], "application/json");
+    assert(
+      typeof capturedHeaders["accept"] === "string" &&
+        capturedHeaders["accept"].includes("application/json"),
+    );
+    assert.equal(capturedHeaders["user-agent"], `pollen/${VERSION}`);
+  });
+
+  it("should handle partial stack entries in RPCError without throwing SyntaxError or TypeError", async () => {
+    const cases: Array<{
+      label: string;
+      stackEntry: Record<string, unknown>;
+      fallbackMessage: string;
+      expectedMessage: string;
+    }> = [
+      {
+        label: "missing data",
+        stackEntry: { format: "oops" },
+        fallbackMessage: "Fallback msg 1",
+        expectedMessage: "oops",
+      },
+      {
+        label: "missing format with null data",
+        stackEntry: { data: null },
+        fallbackMessage: "Fallback msg 2",
+        expectedMessage: "Fallback msg 2",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const server = await createLocalRpcServer((_req, body, res) => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id: parsed.id,
+            jsonrpc: "2.0",
+            error: {
+              code: -32000,
+              message: testCase.fallbackMessage,
+              data: {
+                code: 10,
+                name: "assert_exception",
+                stack: [testCase.stackEntry],
+              },
+            },
+          }),
+        );
+      });
+      closers.push(server.close);
+
+      const localClient = new Client(server.url, { timeout: 5000 });
+      try {
+        await localClient.call("condenser_api", "get_config");
+        assert(false, `should have thrown RPCError for ${testCase.label}`);
+      } catch (error: any) {
+        assert.equal(error.name, "RPCError", `expected RPCError for ${testCase.label}`);
+        assert.equal(error.message, testCase.expectedMessage);
+      }
     }
   });
 });

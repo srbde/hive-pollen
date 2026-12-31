@@ -114,17 +114,6 @@ interface RPCRequest {
   params: unknown;
 }
 
-interface RPCCall extends RPCRequest {
-  method: string;
-  /**
-   * 1. API to call, you can pass either the numerical id of the API you get
-   *    from calling 'get_api_by_name' or the name directly as a string.
-   * 2. Method to call on that API.
-   * 3. Arguments to pass to the method.
-   */
-  params: [number | string, string, unknown];
-}
-
 interface RPCErrorData {
   code: number;
   message: string;
@@ -138,13 +127,6 @@ interface RPCResponse {
   id: number;
   error?: RPCErrorData;
   result?: unknown;
-}
-
-interface PendingRequest {
-  request: RPCRequest;
-  timer: NodeJS.Timer | undefined;
-  resolve: (response: RPCResponse) => void;
-  reject: (error: Error) => void;
 }
 
 /**
@@ -519,8 +501,9 @@ export class Client {
 
     // Self is not defined within Node environments
     // This check is needed because the user agent cannot be set in a browser
-    if (typeof self === undefined) {
+    if (typeof self === "undefined") {
       opts.headers = {
+        ...opts.headers,
         "User-Agent": `pollen/${packageVersion}`,
       };
     }
@@ -583,52 +566,57 @@ export class Client {
       const data = response.error.data as
         | {
             stack?: {
-              data: Record<string, unknown>;
-              format: string;
+              data?: Record<string, unknown>;
+              format?: string;
             }[];
           }
         | undefined;
       let { message } = response.error;
-      if (data && data.stack && data.stack.length > 0) {
+      if (data && Array.isArray(data.stack) && data.stack.length > 0) {
         const top = data.stack[0];
-        const topData = copy(top.data);
-        let formatStr = top.format;
-        if (formatStr.length > 2000) {
-          formatStr = formatStr.slice(0, 2000);
-        }
-        let parsedMessage = "";
-        let lastIdx = 0;
-        while (true) {
-          const startIdx = formatStr.indexOf("${", lastIdx);
-          if (startIdx === -1) {
-            parsedMessage += formatStr.slice(lastIdx);
-            break;
+        if (top && typeof top.format === "string") {
+          const topData =
+            top.data && typeof top.data === "object" && !Array.isArray(top.data)
+              ? copy(top.data)
+              : {};
+          let formatStr = top.format;
+          if (formatStr.length > 2000) {
+            formatStr = formatStr.slice(0, 2000);
           }
-          parsedMessage += formatStr.slice(lastIdx, startIdx);
-          const endIdx = formatStr.indexOf("}", startIdx + 2);
-          if (endIdx === -1) {
-            parsedMessage += formatStr.slice(startIdx);
-            break;
-          }
-          const key = formatStr.slice(startIdx + 2, endIdx);
-          if (/^[a-z_]+$/i.test(key)) {
-            if (topData[key] !== undefined) {
-              parsedMessage += formatValue(topData[key]);
-              delete topData[key];
-            } else {
-              parsedMessage += "${" + key + "}";
+          let parsedMessage = "";
+          let lastIdx = 0;
+          while (true) {
+            const startIdx = formatStr.indexOf("${", lastIdx);
+            if (startIdx === -1) {
+              parsedMessage += formatStr.slice(lastIdx);
+              break;
             }
-          } else {
-            parsedMessage += formatStr.slice(startIdx, endIdx + 1);
+            parsedMessage += formatStr.slice(lastIdx, startIdx);
+            const endIdx = formatStr.indexOf("}", startIdx + 2);
+            if (endIdx === -1) {
+              parsedMessage += formatStr.slice(startIdx);
+              break;
+            }
+            const key = formatStr.slice(startIdx + 2, endIdx);
+            if (/^[a-z_]+$/i.test(key)) {
+              if (topData[key] !== undefined) {
+                parsedMessage += formatValue(topData[key]);
+                delete topData[key];
+              } else {
+                parsedMessage += "${" + key + "}";
+              }
+            } else {
+              parsedMessage += formatStr.slice(startIdx, endIdx + 1);
+            }
+            lastIdx = endIdx + 1;
           }
-          lastIdx = endIdx + 1;
-        }
-        message = parsedMessage;
-        const unformattedData = Object.keys(topData)
-          .map((key) => ({ key, value: formatValue(topData[key]) }))
-          .map((item) => `${item.key}=${item.value}`);
-        if (unformattedData.length > 0) {
-          message += " " + unformattedData.join(" ");
+          message = parsedMessage;
+          const unformattedData = Object.keys(topData)
+            .map((key) => ({ key, value: formatValue(topData[key]) }))
+            .map((item) => `${item.key}=${item.value}`);
+          if (unformattedData.length > 0) {
+            message += " " + unformattedData.join(" ");
+          }
         }
       }
 
