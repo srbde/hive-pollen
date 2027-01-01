@@ -122,8 +122,11 @@ function decodePrivate(encodedKey: string): Uint8Array {
   const key = buffer.slice(0, -4);
   const checksumVerify = doubleSha256(key).slice(0, 4);
   assert(bytesEqual(checksumVerify, checksum), "private key checksum mismatch");
+  assert(key.length === 33, "private key invalid length");
   return key;
 }
+
+const MAX_SIGN_ATTEMPTS = 256;
 
 /**
  * Return true if signature is canonical, otherwise false.
@@ -311,6 +314,8 @@ export class PrivateKey {
     let attempts = 0;
     let sigRaw: Uint8Array;
     do {
+      // The counter is hashed as one byte, so entropy repeats after 256 tries.
+      assert(attempts < MAX_SIGN_ATTEMPTS, "unable to produce a canonical signature");
       attempts++;
       const extra = sha256(concat([message, new Uint8Array([attempts])]));
       // Use format: 'recovered' to get 65 bytes [recovery, r, s]
