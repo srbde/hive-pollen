@@ -46,3 +46,21 @@ describe("governance reads", () => {
     ]);
   });
 });
+
+describe("witness vote reads", () => {
+  it("asks database_api and unwraps the votes", async () => {
+    let sent: any;
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      sent = JSON.parse(String(init?.body));
+      const result = { votes: [{ id: 1, witness: "w", account: "a" }] };
+      return Promise.resolve(new Response(JSON.stringify({ id: sent.id, jsonrpc: "2.0", result })));
+    });
+
+    const client = new Client("https://api.hive.blog");
+    const votes = await client.database.listWitnessVotes({ start: ["w", ""] });
+
+    expect(sent.method).toBe("database_api.list_witness_votes");
+    expect(sent.params).toEqual({ start: ["w", ""], limit: 100, order: "by_witness_account" });
+    expect(votes).toEqual([{ id: 1, witness: "w", account: "a" }]);
+  });
+});

@@ -87,3 +87,20 @@ export interface ListProposalVotesQuery {
   direction?: OrderDirection;
   status?: ProposalStatus;
 }
+
+/** One account's vote for one witness. */
+export interface WitnessVote {
+  id: number;
+  witness: string;
+  account: string;
+}
+
+export interface ListWitnessVotesQuery {
+  /**
+   * `[witness, account]` for `by_witness_account`, or `[account, witness]` for
+   * `by_account_witness`. Results run on past the requested name, so filter them.
+   */
+  start: [string, string];
+  limit?: number;
+  order?: "by_witness_account" | "by_account_witness";
+}

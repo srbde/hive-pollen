@@ -40,10 +40,12 @@ import { Discussion } from "../chain/comment.js";
 import {
   ListProposalsQuery,
   ListProposalVotesQuery,
+  ListWitnessVotesQuery,
   Proposal,
   ProposalVote,
   Witness,
   WitnessSchedule,
+  WitnessVote,
 } from "../chain/governance.js";
 import { DynamicGlobalProperties } from "../chain/misc.js";
 import { ChainProperties, VestingDelegation } from "../chain/misc.js";
@@ -335,6 +337,19 @@ export class DatabaseAPI {
    */
   public getWitnessSchedule(): Promise<WitnessSchedule> {
     return this.call<WitnessSchedule>("get_witness_schedule");
+  }
+
+  /**
+   * Lists witness votes, ordered by witness or by voting account.
+   */
+  public async listWitnessVotes(query: ListWitnessVotesQuery): Promise<WitnessVote[]> {
+    const { start, limit = 100, order = "by_witness_account" } = query;
+    const result = await this.client.call<{ votes: WitnessVote[] }>(
+      "database_api",
+      "list_witness_votes",
+      { start, limit, order },
+    );
+    return result.votes;
   }
 
   /**
