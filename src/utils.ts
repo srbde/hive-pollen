@@ -66,6 +66,56 @@ export interface RetryContext {
   api?: string;
   isBroadcast?: boolean;
   consoleOnFailover?: boolean;
+  /** Largest response body accepted, in bytes. */
+  maxResponseBytes?: number;
+  /** Reject plain `http:` node URLs unless they point at loopback. */
+  requireHttps?: boolean;
+}
+
+/** Default cap on the size of an RPC response body (32 MiB). */
+export const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+function responseTooLarge(limit: number): Error {
+  const err = new Error(`RPC response exceeds ${limit} bytes`) as Error & { code?: string };
+  err.code = "ERESPONSETOOLARGE";
+  return err;
+}
+
+/**
+ * Reads a response body as text, stopping once it passes `limit` bytes.
+ */
+async function readBodyText(response: Response, limit: number): Promise<string> {
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (declared > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw responseTooLarge(limit);
+  }
+
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    // No readable stream (some polyfills and mocks), so check after reading.
+    const text = await response.text();
+    if (new TextEncoder().encode(text).length > limit) {
+      throw responseTooLarge(limit);
+    }
+    return text;
+  }
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      throw responseTooLarge(limit);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(concat(chunks));
 }
 
 /**
@@ -554,6 +604,7 @@ export async function retryingFetch(
   retryContext?: RetryContext,
 ) {
   const { healthTracker, api, isBroadcast } = retryContext || {};
+  const maxResponseBytes = retryContext?.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   const logFailover = retryContext?.consoleOnFailover ?? consoleOnFailover;
 
   // Build ordered node list: healthy nodes first, then unhealthy as fallback
@@ -615,6 +666,15 @@ export async function retryingFetch(
           err.code = "EINVALURL";
           throw err;
         }
+        if (
+          retryContext?.requireHttps &&
+          parsedUrl.protocol === "http:" &&
+          !LOOPBACK_HOSTS.includes(parsedUrl.hostname)
+        ) {
+          const err = new Error(`Forbidden insecure RPC node URL: ${node}`) as any;
+          err.code = "EINVALURL";
+          throw err;
+        }
       } catch (err: any) {
         if (err.code === "EINVALURL") {
           throw err;
@@ -657,6 +717,9 @@ export async function retryingFetch(
       let responseJson: any;
       try {
         const response = await fetch(node, {
+          // A node must answer itself; following redirects would let it
+          // point the request at another host.
+          redirect: "error",
           ...fetchOpts,
           signal: controller?.signal,
         });
@@ -691,7 +754,7 @@ export async function retryingFetch(
           }
 
           try {
-            const bodyText = await response.text();
+            const bodyText = await readBodyText(response, maxResponseBytes);
             const resJson = JSON.parse(bodyText);
             if (
               resJson &&
@@ -707,7 +770,7 @@ export async function retryingFetch(
           throw new Error(`HTTP ${response.status}: ${statusText}`);
         }
 
-        const bodyText = await response.text();
+        const bodyText = await readBodyText(response, maxResponseBytes);
         responseJson = JSON.parse(bodyText);
       } finally {
         if (timer !== undefined) {

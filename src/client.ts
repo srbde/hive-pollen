@@ -216,6 +216,16 @@ export interface ClientOptions {
    * Controls cooldown periods, stale block thresholds, etc.
    */
   healthTrackerOptions?: HealthTrackerOptions;
+  /**
+   * Largest RPC response body accepted, in bytes. A larger response fails the
+   * call without retrying. Defaults to 32 MiB.
+   */
+  maxResponseBytes?: number;
+  /**
+   * Reject plain `http:` node URLs, except `localhost`, `127.0.0.1` and `::1`.
+   * Defaults to `false`.
+   */
+  requireHttps?: boolean;
 }
 
 /**
@@ -528,6 +538,8 @@ export class Client {
           api,
           isBroadcast,
           consoleOnFailover: this.consoleOnFailover,
+          maxResponseBytes: this.options.maxResponseBytes,
+          requireHttps: this.options.requireHttps,
         },
       );
 
