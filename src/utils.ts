@@ -629,6 +629,14 @@ export async function retryingFetch(
     orderedNodes = Array.isArray(allAddresses) ? allAddresses : [allAddresses];
   }
 
+  // Start with the node that last answered, unless the tracker considers it unhealthy.
+  const preferCurrent =
+    orderedNodes.includes(currentAddress) &&
+    (healthTracker?.isNodeHealthy(currentAddress, api) ?? true);
+  if (preferCurrent) {
+    orderedNodes = [currentAddress, ...orderedNodes.filter((node) => node !== currentAddress)];
+  }
+
   let nodeIndex = 0;
 
   const totalNodes = orderedNodes.length;

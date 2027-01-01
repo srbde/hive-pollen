@@ -327,10 +327,8 @@ export class NodeHealthTracker {
     // Check API-specific health
     if (api) {
       const apiState = state.apiFailures.get(api);
-      if (apiState && apiState.count >= this.maxApiFailuresBeforeCooldown) {
-        if (now - apiState.lastFailure < this.apiCooldownMs) {
-          return false;
-        }
+      if (apiState && this.isApiCoolingDown(apiState)) {
+        return false;
       }
     }
 
@@ -347,6 +345,12 @@ export class NodeHealthTracker {
     }
 
     return true;
+  }
+
+  private isApiCoolingDown({ count, lastFailure }: ApiFailure): boolean {
+    return (
+      count >= this.maxApiFailuresBeforeCooldown && Date.now() - lastFailure < this.apiCooldownMs
+    );
   }
 
   /**
@@ -394,8 +398,9 @@ export class NodeHealthTracker {
   /**
    * Returns a diagnostic snapshot of tracked node health.
    *
-   * @returns A map keyed by node URL with failure counts, head block, API
-   * failure counts, and current health.
+   * @returns A map keyed by node URL with failure counts, head block, current
+   * node-wide health, and per-API failure counts. `healthy` does not reflect
+   * API cooldowns; check `apiFailures[api].coolingDown` for those.
    *
    * @example
    * ```ts
@@ -409,15 +414,15 @@ export class NodeHealthTracker {
     {
       consecutiveFailures: number;
       headBlock: number;
-      apiFailures: Record<string, { count: number }>;
+      apiFailures: Record<string, { count: number; coolingDown: boolean }>;
       healthy: boolean;
     }
   > {
     const snapshot = new Map<string, any>();
     for (const [node, state] of this.health) {
-      const apiFailures: Record<string, { count: number }> = {};
+      const apiFailures: Record<string, { count: number; coolingDown: boolean }> = {};
       for (const [api, failure] of state.apiFailures) {
-        apiFailures[api] = { count: failure.count };
+        apiFailures[api] = { count: failure.count, coolingDown: this.isApiCoolingDown(failure) };
       }
       snapshot.set(node, {
         consecutiveFailures: state.consecutiveFailures,
