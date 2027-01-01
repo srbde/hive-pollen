@@ -39,14 +39,20 @@ import { Authority, AuthorityType } from "../chain/account.js";
 import { Asset } from "../chain/asset.js";
 import {
   AccountUpdateOperation,
+  AccountWitnessProxyOperation,
+  AccountWitnessVoteOperation,
   ClaimAccountOperation,
   CommentOperation,
   CommentOptionsOperation,
   CreateClaimedAccountOperation,
+  CreateProposalOperation,
   CustomJsonOperation,
   DelegateVestingSharesOperation,
+  RemoveProposalOperation,
   Operation,
   TransferOperation,
+  UpdateProposalOperation,
+  UpdateProposalVotesOperation,
   VoteOperation,
 } from "../chain/operation.js";
 import {
@@ -508,6 +514,92 @@ export class BroadcastAPI {
    */
   public async delegateVestingShares(options: DelegateVestingSharesOperation[1], key: PrivateKey) {
     const op: Operation = ["delegate_vesting_shares", options];
+    return this.sendOperations([op], key);
+  }
+
+  /**
+   * Votes or unvotes a witness. An account may vote for up to 30 witnesses.
+   *
+   * **Signing key: active.** A posting key is rejected.
+   *
+   * @remarks
+   * Governance votes expire after a year without governance activity.
+   */
+  public async voteWitness(data: AccountWitnessVoteOperation[1], key: PrivateKey) {
+    const op: Operation = ["account_witness_vote", data];
+    return this.sendOperations([op], key);
+  }
+
+  /**
+   * Sets the account that votes on witnesses and proposals for `account`.
+   * Pass `proxy: ""` to clear it.
+   *
+   * **Signing key: active.** A posting key is rejected.
+   */
+  public async setWitnessProxy(data: AccountWitnessProxyOperation[1], key: PrivateKey) {
+    const op: Operation = ["account_witness_proxy", data];
+    return this.sendOperations([op], key);
+  }
+
+  /**
+   * Adds or removes approval for DHF proposals.
+   *
+   * **Signing key: active.** A posting key is rejected.
+   */
+  public async voteProposals(
+    data: Omit<UpdateProposalVotesOperation[1], "extensions"> & { extensions?: any[] },
+    key: PrivateKey,
+  ) {
+    // Hive reads the ids as a set and expects them sorted and unique.
+    const proposal_ids = [...new Set(data.proposal_ids)].sort((a, b) => a - b);
+    const op: Operation = [
+      "update_proposal_votes",
+      { ...data, proposal_ids, extensions: data.extensions ?? [] },
+    ];
+    return this.sendOperations([op], key);
+  }
+
+  /**
+   * Creates a DHF proposal. The chain charges the creator an HBD fee.
+   *
+   * **Signing key: active.** A posting key is rejected.
+   */
+  public async createProposal(
+    data: Omit<CreateProposalOperation[1], "extensions"> & { extensions?: any[] },
+    key: PrivateKey,
+  ) {
+    const op: Operation = ["create_proposal", { ...data, extensions: data.extensions ?? [] }];
+    return this.sendOperations([op], key);
+  }
+
+  /**
+   * Updates a DHF proposal owned by `data.creator`.
+   *
+   * **Signing key: active.** A posting key is rejected.
+   */
+  public async updateProposal(
+    data: Omit<UpdateProposalOperation[1], "extensions"> & { extensions?: any[] },
+    key: PrivateKey,
+  ) {
+    const op: Operation = ["update_proposal", { ...data, extensions: data.extensions ?? [] }];
+    return this.sendOperations([op], key);
+  }
+
+  /**
+   * Removes DHF proposals owned by `data.proposal_owner`.
+   *
+   * **Signing key: active.** A posting key is rejected.
+   */
+  public async removeProposals(
+    data: Omit<RemoveProposalOperation[1], "extensions"> & { extensions?: any[] },
+    key: PrivateKey,
+  ) {
+    // Hive reads the ids as a set and expects them sorted and unique.
+    const proposal_ids = [...new Set(data.proposal_ids)].sort((a, b) => a - b);
+    const op: Operation = [
+      "remove_proposal",
+      { ...data, proposal_ids, extensions: data.extensions ?? [] },
+    ];
     return this.sendOperations([op], key);
   }
 
