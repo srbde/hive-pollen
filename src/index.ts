@@ -66,6 +66,7 @@ export * from "./chain/account.js";
 export * from "./chain/asset.js";
 export * from "./chain/block.js";
 export * from "./chain/comment.js";
+export * from "./chain/governance.js";
 export * from "./chain/misc.js";
 export * from "./chain/operation.js";
 export * from "./chain/op-filter.js";
