@@ -1,7 +1,7 @@
 {
   "name": "@srbde/pollen",
   "version": "1.0.9",
-  "description": "Modern, secure, and zero-dependency TypeScript SDK for the Hive blockchain",
+  "description": "Modern, secure, and lightweight TypeScript SDK for the Hive blockchain",
   "keywords": [
     "blockchain",
     "hive",
@@ -20,9 +20,6 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/srbde/hive-pollen.git"
-  },
-  "bin": {
-    "pollen": "./lib/src/index-node.js"
   },
   "files": [
     "dist",

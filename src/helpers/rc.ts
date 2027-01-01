@@ -2,8 +2,20 @@
 
 import { Account } from "../chain/account.js";
 import { getVests } from "../chain/misc.js";
-import { Manabar, RCAccount, RCParams, RCPool } from "../chain/rc.js";
+import { ExactManabar, Manabar, RCAccount, RCParams, RCPool } from "../chain/rc.js";
 import { Client } from "./../client.js";
+
+const RC_REGEN_SECONDS = 432000n;
+
+function toBigInt(value: bigint | number | string): bigint {
+  if (typeof value === "bigint") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return BigInt(Math.trunc(value));
+  }
+  return BigInt(value.trim());
+}
 
 /**
  * Helper for Hive Resource Credit and voting mana calculations.
@@ -182,6 +194,12 @@ export class RCAPI {
    * manabar's last update returns the stored mana.
    * @returns Projected manabar state at that time.
    *
+   * @remarks
+   * Uses JavaScript `number` values. For accounts whose RC exceeds
+   * `Number.MAX_SAFE_INTEGER` (~9.007P RC) or exact per-transaction RC
+   * accounting, use {@link calculateRCManaExact} or
+   * {@link calculateRCManaDelta}.
+   *
    * @example
    * ```ts
    * const [rcAccount] = await client.rc.findRCAccounts(['srbde'])
@@ -190,6 +208,71 @@ export class RCAPI {
    */
   public calculateRCMana(rc_account: RCAccount, atTimeSec?: number): Manabar {
     return this._calculateManabar(Number(rc_account.max_rc), rc_account.rc_manabar, atTimeSec);
+  }
+
+  /**
+   * Calculates exact-integer RC mana using `bigint` arithmetic.
+   *
+   * @param rc_account - Account record returned by {@link findRCAccounts}.
+   * @param atTimeSec - Unix time in seconds to project to. Defaults to the local
+   * clock (floored to whole seconds, matching Hive's integer-second manabar).
+   * @returns Projected manabar state with `bigint` mana values and percentage
+   * in hundredths of a percent.
+   *
+   * @remarks
+   * Preserves exact integer precision above `Number.MAX_SAFE_INTEGER` and
+   * matches Hive's integer-division regeneration (`(delta * max_rc) / 432000`).
+   *
+   * @example
+   * ```ts
+   * const [rcAccount] = await client.rc.findRCAccounts(['srbde'])
+   * const exact = client.rc.calculateRCManaExact(rcAccount, rcAccount.rc_manabar.last_update_time)
+   * ```
+   */
+  public calculateRCManaExact(
+    rc_account: RCAccount,
+    atTimeSec: number = Math.floor(Date.now() / 1000),
+  ): ExactManabar {
+    const max_mana = toBigInt(rc_account.max_rc);
+    if (max_mana <= 0n) {
+      return { current_mana: 0n, max_mana: 0n, percentage: 0 };
+    }
+
+    const stored = toBigInt(rc_account.rc_manabar.current_mana);
+    const lastUpdate = Math.trunc(Number(rc_account.rc_manabar.last_update_time));
+    const targetSec = Math.floor(atTimeSec);
+    const delta = BigInt(Math.max(0, targetSec - lastUpdate));
+
+    const regenerated = stored + (delta * max_mana) / RC_REGEN_SECONDS;
+    const current_mana = regenerated < 0n ? 0n : regenerated > max_mana ? max_mana : regenerated;
+    const percentage = Number((current_mana * 10000n + max_mana / 2n) / max_mana);
+
+    return {
+      current_mana,
+      max_mana,
+      percentage: Math.min(10000, Math.max(0, percentage)),
+    };
+  }
+
+  /**
+   * Computes exact RC mana spent between a pre-transaction and post-transaction
+   * `findRCAccounts` snapshot.
+   *
+   * @param before - RC account snapshot captured before broadcasting.
+   * @param after - RC account snapshot captured after the transaction applied.
+   * @returns Exact RC spent as a `bigint` (positive when RC was consumed).
+   *
+   * @remarks
+   * Projects `before` to `after.rc_manabar.last_update_time` using `bigint`
+   * arithmetic, avoiding both local wall-clock skew and IEEE-754 precision loss.
+   */
+  public calculateRCManaDelta(before: RCAccount, after: RCAccount): bigint {
+    const projectedBefore = this.calculateRCManaExact(
+      before,
+      Number(after.rc_manabar.last_update_time),
+    );
+    const afterMana = toBigInt(after.rc_manabar.current_mana);
+    return projectedBefore.current_mana - afterMana;
   }
 
   /**
