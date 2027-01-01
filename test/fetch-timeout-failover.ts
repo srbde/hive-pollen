@@ -519,4 +519,62 @@ describe("fetch timeout and failover", () => {
     expect(tracker.isRateLimited("https://node.example.com")).toBe(false);
     expect(tracker.isNodeHealthy("https://node.example.com", "condenser_api")).toBe(true);
   });
+
+  it("honors sticky Client.currentAddress after failover instead of hitting a dead primary twice", async () => {
+    const deadPrimary = await createTrackedServer((_req, res) => {
+      res.writeHead(503, { "Content-Type": "text/plain" });
+      res.end("Service Unavailable");
+    });
+    closers.push(deadPrimary.close);
+
+    const healthy = await createTrackedServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const parsed = JSON.parse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: parsed.id, jsonrpc: "2.0", result: { ok: true } }));
+      });
+    });
+    closers.push(healthy.close);
+
+    const client = new Client([deadPrimary.url, healthy.url], { timeout: 2000 });
+
+    // Call 1: hits deadPrimary (1 failure, below maxApiFailuresBeforeCooldown=2), fails over to healthy
+    const res1 = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+    expect(res1).toEqual({ ok: true });
+    expect(client.currentAddress).toBe(healthy.url);
+    expect(deadPrimary.requestCount()).toBe(1);
+    expect(healthy.requestCount()).toBe(1);
+
+    // Call 2: must stick to client.currentAddress (healthy) instead of hitting deadPrimary again
+    const res2 = await client.call<{ ok: boolean }>("condenser_api", "get_config");
+    expect(res2).toEqual({ ok: true });
+    expect(deadPrimary.requestCount()).toBe(1);
+    expect(healthy.requestCount()).toBe(2);
+  });
+
+  it("reports healthy: false in getHealthSnapshot() while a tracked API is cooled down", () => {
+    const node = "https://node.example.com";
+    const tracker = new NodeHealthTracker({
+      maxFailuresBeforeCooldown: 5,
+      maxApiFailuresBeforeCooldown: 2,
+      apiCooldownMs: 60_000,
+    });
+
+    tracker.recordFailure(node, "condenser_api");
+    expect(tracker.getHealthSnapshot().get(node)?.healthy).toBe(true);
+
+    // Second condenser_api failure triggers API cooldown (even though consecutiveFailures=2 < 5)
+    tracker.recordFailure(node, "condenser_api");
+    expect(tracker.isNodeHealthy(node, "condenser_api")).toBe(false);
+    expect(tracker.getHealthSnapshot().get(node)?.healthy).toBe(false);
+    expect(tracker.getHealthSnapshot("condenser_api").get(node)?.healthy).toBe(false);
+    // Other APIs on the same node remain healthy when queried explicitly
+    expect(tracker.getHealthSnapshot("bridge").get(node)?.healthy).toBe(true);
+
+    // Recovery restores healthy: true
+    tracker.recordSuccess(node, "condenser_api");
+    expect(tracker.getHealthSnapshot().get(node)?.healthy).toBe(true);
+  });
 });

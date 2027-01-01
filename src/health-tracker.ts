@@ -394,6 +394,9 @@ export class NodeHealthTracker {
   /**
    * Returns a diagnostic snapshot of tracked node health.
    *
+   * @param api - Optional API namespace. When provided, `healthy` reflects health
+   * for that specific API; when omitted, `healthy` is `false` if the node itself
+   * or any tracked API on that node is currently in cooldown.
    * @returns A map keyed by node URL with failure counts, head block, API
    * failure counts, and current health.
    *
@@ -404,7 +407,7 @@ export class NodeHealthTracker {
    * }
    * ```
    */
-  getHealthSnapshot(): Map<
+  getHealthSnapshot(api?: string): Map<
     string,
     {
       consecutiveFailures: number;
@@ -416,14 +419,21 @@ export class NodeHealthTracker {
     const snapshot = new Map<string, any>();
     for (const [node, state] of this.health) {
       const apiFailures: Record<string, { count: number }> = {};
-      for (const [api, failure] of state.apiFailures) {
-        apiFailures[api] = { count: failure.count };
+      let anyApiCooledDown = false;
+      for (const [apiName, failure] of state.apiFailures) {
+        apiFailures[apiName] = { count: failure.count };
+        if (!this.isNodeHealthy(node, apiName)) {
+          anyApiCooledDown = true;
+        }
       }
+      const healthy = api
+        ? this.isNodeHealthy(node, api)
+        : this.isNodeHealthy(node) && !anyApiCooledDown;
       snapshot.set(node, {
         consecutiveFailures: state.consecutiveFailures,
         headBlock: state.headBlock,
         apiFailures,
-        healthy: this.isNodeHealthy(node),
+        healthy,
       });
     }
     return snapshot;

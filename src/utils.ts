@@ -625,6 +625,17 @@ export async function retryingFetch(
     orderedNodes = healthTracker
       ? healthTracker.getOrderedNodes(allAddresses, api)
       : [...allAddresses];
+    // Honor sticky currentAddress when it is still healthy for this API
+    if (currentAddress) {
+      const currentIdx = orderedNodes.indexOf(currentAddress);
+      if (currentIdx > 0 && (!healthTracker || healthTracker.isNodeHealthy(currentAddress, api))) {
+        orderedNodes = [
+          orderedNodes[currentIdx],
+          ...orderedNodes.slice(0, currentIdx),
+          ...orderedNodes.slice(currentIdx + 1),
+        ];
+      }
+    }
   } else {
     orderedNodes = Array.isArray(allAddresses) ? allAddresses : [allAddresses];
   }
