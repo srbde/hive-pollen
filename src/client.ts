@@ -381,7 +381,6 @@ export class Client {
     this.healthTracker = new NodeHealthTracker(options.healthTrackerOptions);
     this.database = new DatabaseAPI(this);
     this.governance = new GovernanceAPI(this);
-    this.governance = new GovernanceAPI(this);
     this.broadcast = new BroadcastAPI(this);
     this.market = new MarketHistoryAPI(this);
     this.blockchain = new Blockchain(this);
