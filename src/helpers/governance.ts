@@ -41,6 +41,25 @@ export interface Voter {
   proxy: string;
 }
 
+export interface VoterList {
+  /** Voters the node listed, heaviest first. */
+  voters: Voter[];
+  /** Sum of the listed voters' `weightVests`. */
+  listedVests: number;
+  /**
+   * The chain's own total, which is what ranking uses. `null` if the witness or
+   * proposal was not found.
+   */
+  chainTotalVests: number | null;
+  /**
+   * `listedVests / chainTotalVests`. A node gives no sign that a list is
+   * complete, so this is the available check: below 1, voters may be missing.
+   * It can differ either way because stake and totals move at different times,
+   * so treat it as information, not an error.
+   */
+  coverage: number | null;
+}
+
 /** Voting weight views for witnesses and DHF proposals. */
 export class GovernanceAPI {
   constructor(private readonly client: Client) {}
@@ -93,7 +112,8 @@ export class GovernanceAPI {
    * The sum may differ slightly from the proposal's `total_votes`, which the
    * chain recalculates periodically.
    */
-  public async getProposalVoters(proposalId: number): Promise<Voter[]> {
+  public async getProposalVoters(proposalId: number): Promise<VoterList> {
+    const [proposal] = await this.client.database.findProposals([proposalId]);
     const names = await this.collect(async (from) => {
       const votes = await this.client.database.listProposalVotes({
         start: [proposalId, from],
@@ -102,13 +122,14 @@ export class GovernanceAPI {
       });
       return votes.map((v) => ({ name: v.voter, matches: v.proposal.id === proposalId }));
     });
-    return this.weigh(names);
+    return this.summarize(await this.weigh(names), proposal?.total_votes);
   }
 
   /**
    * Lists the accounts voting directly for a witness, heaviest first.
    */
-  public async getWitnessVoters(witness: string): Promise<Voter[]> {
+  public async getWitnessVoters(witness: string): Promise<VoterList> {
+    const record = await this.client.database.getWitnessByAccount(witness);
     const names = await this.collect(async (from) => {
       const votes = await this.client.database.listWitnessVotes({
         start: [witness, from],
@@ -116,10 +137,22 @@ export class GovernanceAPI {
       });
       return votes.map((v) => ({ name: v.account, matches: v.witness === witness }));
     });
-    return this.weigh(names);
+    return this.summarize(await this.weigh(names), record?.votes);
   }
 
-  /** Pages through an ordered vote list until it moves past the target. */
+  /** `total` is the chain's figure, in millionths of VESTS. */
+  private summarize(voters: Voter[], total?: number | string): VoterList {
+    const listedVests = voters.reduce((sum, v) => sum + v.weightVests, 0);
+    const chainTotalVests = total === undefined ? null : Number(total) / 1e6;
+    const coverage = chainTotalVests ? listedVests / chainTotalVests : null;
+    return { voters, listedVests, chainTotalVests, coverage };
+  }
+
+  /**
+   * Pages through an ordered vote list until it moves past the target or stops
+   * adding names. A short page is not taken as the end, since a node may return
+   * fewer rows than asked.
+   */
   private async collect(
     page: (from: string) => Promise<Array<{ name: string; matches: boolean }>>,
   ): Promise<string[]> {
@@ -133,7 +166,7 @@ export class GovernanceAPI {
       }
       const last = rows[rows.length - 1];
       // `start` is inclusive, so a page that adds nothing new is the end.
-      if (rows.length < PAGE || !last.matches || names.size === before) {
+      if (!last || !last.matches || names.size === before) {
         return [...names];
       }
       from = last.name;

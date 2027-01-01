@@ -66,6 +66,7 @@ describe("governance standings", () => {
     const first = Array.from({ length: 1000 }, (_, i) => `a${String(i).padStart(4, "0")}`);
     const starts: string[] = [];
     mockNode((method, params) => {
+      if (method === "get_witness_by_account") return { owner: "w", votes: "2220000000" };
       if (method === "list_witness_votes") {
         starts.push(params.start[1]);
         const page =
@@ -87,7 +88,12 @@ describe("governance standings", () => {
       );
     });
 
-    const voters = await client.governance.getWitnessVoters("w");
+    const { voters, listedVests, chainTotalVests, coverage } =
+      await client.governance.getWitnessVoters("w");
+
+    expect(listedVests).toBe(1104);
+    expect(chainTotalVests).toBe(2220);
+    expect(coverage).toBeCloseTo(1104 / 2220);
 
     expect(starts).toEqual(["", "a0999"]);
     expect(voters).toHaveLength(1001);
@@ -99,5 +105,24 @@ describe("governance standings", () => {
     });
     expect(voters.at(-1)).toMatchObject({ account: "a0000", weightVests: 0 });
     expect(voters.some((v) => v.account === "other")).toBe(false);
+  });
+
+  it("keeps paging after a short page, and reports no total for an unknown proposal", async () => {
+    mockNode((method, params) => {
+      if (method === "find_proposals") return [];
+      if (method === "list_proposal_votes") {
+        const from = params[0][1];
+        const names = from === "" ? ["a", "b"] : from === "b" ? ["b", "c"] : ["c"];
+        return names.map((voter) => ({ voter, proposal: { id: 4 } }));
+      }
+      return (params[0] as string[]).map((name) => account(name, 1));
+    });
+
+    const result = await client.governance.getProposalVoters(4);
+
+    expect(result.voters.map((v) => v.account)).toEqual(["a", "b", "c"]);
+    expect(result.listedVests).toBe(3);
+    expect(result.chainTotalVests).toBeNull();
+    expect(result.coverage).toBeNull();
   });
 });
