@@ -692,6 +692,10 @@ export class BroadcastAPI {
    * @param transaction - Signed transaction ready for network submission.
    * @returns Node confirmation enriched with the locally generated transaction id.
    *
+   * @remarks
+   * This does not sign. To build, sign and broadcast operations in one step,
+   * use {@link sendOperations}.
+   *
    * @throws RPCError
    * Thrown when the node rejects the signed transaction.
    *

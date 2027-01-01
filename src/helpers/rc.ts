@@ -265,6 +265,10 @@ export class RCAPI {
    * @remarks
    * Projects `before` to `after.rc_manabar.last_update_time` using `bigint`
    * arithmetic, avoiding both local wall-clock skew and IEEE-754 precision loss.
+   *
+   * The result is the net change in mana. It equals RC spent only if nothing
+   * else changed the account's RC between the snapshots: another transaction,
+   * or a change to `max_rc` such as an RC delegation or a power up or down.
    */
   public calculateRCManaDelta(before: RCAccount, after: RCAccount): bigint {
     const projectedBefore = this.calculateRCManaExact(
