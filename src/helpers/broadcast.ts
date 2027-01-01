@@ -614,6 +614,38 @@ export class BroadcastAPI {
   }
 
   /**
+   * Broadcasts a signed transaction and waits until the node has included it
+   * in a block.
+   *
+   * @param transaction - Signed transaction ready for network submission.
+   * @returns Block number and position of the included transaction, with the
+   * locally generated transaction id.
+   *
+   * @remarks
+   * Uses `condenser_api.broadcast_transaction_synchronous`, which not every RPC
+   * node serves. Like {@link send}, it is never retried once the request may
+   * have reached a node. A timeout or dropped connection therefore does not
+   * mean the transaction failed: look it up by id before sending again.
+   *
+   * @throws RPCError
+   * Thrown when the node rejects the transaction or does not serve the method.
+   *
+   * @example
+   * ```ts
+   * const signed = client.broadcast.sign(transaction, activeKey)
+   * const { id, block_num } = await client.broadcast.sendSynchronous(signed)
+   * ```
+   */
+  public async sendSynchronous(transaction: SignedTransaction): Promise<TransactionConfirmation> {
+    const trxId = cryptoUtils.generateTrxId(transaction);
+    const result = await this.call<Omit<TransactionConfirmation, "id">>(
+      "broadcast_transaction_synchronous",
+      [transaction],
+    );
+    return { ...result, id: trxId };
+  }
+
+  /**
    * Sends a raw broadcast-related condenser API call.
    *
    * @param method - Condenser method name.
