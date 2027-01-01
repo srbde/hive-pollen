@@ -430,10 +430,17 @@ export class BinaryReader {
     let b: number;
     do {
       b = this.readUint8();
+      // The fifth byte holds bits 28-31 only, and cannot continue.
+      if (shift === 28 && b > 0x0f) {
+        throw new Error("Invalid varint32: exceeds 32 bits");
+      }
       value |= (b & 0x7f) << shift;
       shift += 7;
     } while (b & 0x80);
-    return value;
+    if (b === 0 && shift > 7) {
+      throw new Error("Invalid varint32: non-minimal encoding");
+    }
+    return value >>> 0;
   }
 
   public readString(): string {
@@ -453,6 +460,11 @@ export class BinaryReader {
   }
 
   public skip(length: number) {
+    if (length < 0 || this.cursor + length > this.buffer.length) {
+      throw new Error(
+        `Out of bounds skip: requested ${length} bytes but only ${this.buffer.length - this.cursor} available`,
+      );
+    }
     this.cursor += length;
   }
 }
