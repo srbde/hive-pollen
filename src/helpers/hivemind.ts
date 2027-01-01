@@ -207,6 +207,8 @@ export class HivemindAPI {
    *   observer: 'srbde'
    * })
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public getRankedPosts(options: PostsQuery): Promise<Discussion[]> {
     return this.call<Discussion[]>("get_ranked_posts", options);
@@ -229,6 +231,8 @@ export class HivemindAPI {
    *   limit: 10
    * })
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public getAccountPosts(options: AccountPostsQuery): Promise<Discussion[]> {
     return this.call<Discussion[]>("get_account_posts", options);
@@ -293,6 +297,8 @@ export class HivemindAPI {
    *   limit: 25
    * })
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public getAccountNotifications(options?: AccountNotifsQuery): Promise<Notifications[]> {
     return this.call<Notifications[]>("account_notifications", options);
@@ -314,6 +320,8 @@ export class HivemindAPI {
    *   observer: 'srbde'
    * })
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public listCommunities(options: ListCommunitiesQuery): Promise<CommunityDetail[]> {
     return this.call<CommunityDetail[]>("list_communities", options);

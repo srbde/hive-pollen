@@ -66,6 +66,8 @@ export class RCAPI {
    * const [rcAccount] = await client.rc.findRCAccounts(['srbde'])
    * console.log(rcAccount.max_rc)
    * ```
+   *
+   * Unknown entries are left out without an error; see {@link notReturned}.
    */
   public async findRCAccounts(usernames: string[]): Promise<RCAccount[]> {
     const res = await this.call<{ rc_accounts: RCAccount[] }>("find_rc_accounts", {

@@ -76,6 +76,7 @@ export * from "./chain/transaction.js";
 export * from "./chain/hivemind.js";
 
 export * from "./client.js";
+export * from "./completeness.js";
 export * from "./crypto.js";
 export * from "./memo.js";
 export * from "./errors.js";
