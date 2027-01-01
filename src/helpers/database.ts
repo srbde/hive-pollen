@@ -37,6 +37,16 @@ import { ExtendedAccount } from "../chain/account.js";
 import { Price, PriceType } from "../chain/asset.js";
 import { BlockHeader, SignedBlock } from "../chain/block.js";
 import { Discussion } from "../chain/comment.js";
+import {
+  ListProposalsQuery,
+  ListProposalVotesQuery,
+  ListWitnessVotesQuery,
+  Proposal,
+  ProposalVote,
+  Witness,
+  WitnessSchedule,
+  WitnessVote,
+} from "../chain/governance.js";
 import { DynamicGlobalProperties } from "../chain/misc.js";
 import { ChainProperties, VestingDelegation } from "../chain/misc.js";
 import { AppliedOperation } from "../chain/operation.js";
@@ -335,6 +345,88 @@ export class DatabaseAPI {
    */
   public call<T = unknown>(method: string, params?: unknown[]) {
     return this.client.call<T>("condenser_api", method, params);
+  }
+
+  /**
+   * Fetches one witness, or `null` if the account is not a witness.
+   */
+  public getWitnessByAccount(account: string): Promise<Witness | null> {
+    return this.call<Witness | null>("get_witness_by_account", [account]);
+  }
+
+  /**
+   * Lists witnesses from most to least voted. Disabled witnesses are included.
+   *
+   * @param from - Witness name to start at, or `""` for the top of the list.
+   * @param limit - Maximum number of witnesses, up to 1000.
+   */
+  public getWitnessesByVote(from = "", limit = 100): Promise<Witness[]> {
+    return this.call<Witness[]>("get_witnesses_by_vote", [from, limit]);
+  }
+
+  /**
+   * Fetches the current witness schedule.
+   */
+  public getWitnessSchedule(): Promise<WitnessSchedule> {
+    return this.call<WitnessSchedule>("get_witness_schedule");
+  }
+
+  /**
+   * Lists witness votes, ordered by witness or by voting account.
+   */
+  public async listWitnessVotes(query: ListWitnessVotesQuery): Promise<WitnessVote[]> {
+    const { start, limit = 100, order = "by_witness_account" } = query;
+    const result = await this.client.call<{ votes: WitnessVote[] }>(
+      "database_api",
+      "list_witness_votes",
+      { start, limit, order },
+    );
+    return result.votes;
+  }
+
+  /**
+   * Lists DHF proposals. Defaults to votable proposals, most voted first.
+   *
+   * @remarks
+   * The chain pays proposals from the most voted down until the daily budget
+   * runs out, so a high position does not by itself mean a proposal is funded.
+   */
+  public listProposals(query: ListProposalsQuery = {}): Promise<Proposal[]> {
+    const {
+      start = [],
+      limit = 100,
+      order = "by_total_votes",
+      direction = "descending",
+      status = "votable",
+    } = query;
+    return this.call<Proposal[]>("list_proposals", [start, limit, order, direction, status]);
+  }
+
+  /**
+   * Fetches DHF proposals by id.
+   */
+  public findProposals(ids: number[]): Promise<Proposal[]> {
+    return this.call<Proposal[]>("find_proposals", [ids]);
+  }
+
+  /**
+   * Lists proposal votes, ordered by voter or by proposal.
+   */
+  public listProposalVotes(query: ListProposalVotesQuery): Promise<ProposalVote[]> {
+    const {
+      start,
+      limit = 100,
+      order = "by_voter_proposal",
+      direction = "ascending",
+      status = "all",
+    } = query;
+    return this.call<ProposalVote[]>("list_proposal_votes", [
+      start,
+      limit,
+      order,
+      direction,
+      status,
+    ]);
   }
 
   /**
