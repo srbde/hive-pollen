@@ -45,6 +45,7 @@ describe("governance standings", () => {
     const result = await client.governance.getProposalStandings();
 
     expect(result.estimatedDailyBudget).toBe(100);
+    expect(result.returnProposalSeen).toBe(true);
     expect(
       result.standings.map((s) => [
         s.proposal.id,

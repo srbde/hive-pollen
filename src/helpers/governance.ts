@@ -25,6 +25,11 @@ export interface ProposalStanding {
 export interface ProposalStandings {
   /** Estimated HBD available per day: 1/100 of the fund's balance. */
   estimatedDailyBudget: number;
+  /**
+   * Whether the list reached the Return Proposal. If not, the entries shown are
+   * still the top ones, but there may be more that are not listed.
+   */
+  returnProposalSeen: boolean;
   /** Chain time the standings were computed for. */
   time: string;
   standings: ProposalStanding[];
@@ -101,7 +106,7 @@ export class GovernanceAPI {
       return { ...base, status, estimatedDailyPay: paid };
     });
 
-    return { estimatedDailyBudget, time, standings };
+    return { estimatedDailyBudget, returnProposalSeen: !aboveLine, time, standings };
   }
 
   /**
