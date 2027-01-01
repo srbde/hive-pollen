@@ -57,6 +57,7 @@ export * from "./helpers/blockchain.js";
 export * from "./helpers/market.js";
 export * from "./helpers/broadcast.js";
 export * from "./helpers/database.js";
+export * from "./helpers/governance.js";
 export * from "./helpers/rc.js";
 export * from "./helpers/key.js";
 export * from "./helpers/hivemind.js";
