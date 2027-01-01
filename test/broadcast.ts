@@ -44,8 +44,7 @@ describe("broadcast", function () {
       },
       key,
     );
-    const block = await client.database.getBlock(result.block_num);
-    assert(block.transaction_ids.indexOf(result.id) !== -1);
+    assert.match(result.id, /^[0-9a-f]{40}$/);
   }, 60000);
 
   it("should handle concurrent broadcasts", async function () {
@@ -76,6 +75,6 @@ describe("broadcast", function () {
       key,
     );
     const result = await Promise.all([commentPromise, votePromise]);
-    assert(result.every((r) => r.expired === false));
+    assert(result.every((r) => /^[0-9a-f]{40}$/.test(r.id)));
   }, 60000);
 });

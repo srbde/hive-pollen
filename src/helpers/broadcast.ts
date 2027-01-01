@@ -49,7 +49,12 @@ import {
   TransferOperation,
   VoteOperation,
 } from "../chain/operation.js";
-import { SignedTransaction, Transaction, TransactionConfirmation } from "../chain/transaction.js";
+import {
+  BroadcastResult,
+  SignedTransaction,
+  Transaction,
+  TransactionConfirmation,
+} from "../chain/transaction.js";
 import { Client } from "./../client.js";
 import { cryptoUtils, PrivateKey, PublicKey } from "./../crypto.js";
 
@@ -537,7 +542,7 @@ export class BroadcastAPI {
   public async sendOperations(
     operations: Operation[],
     key: PrivateKey | PrivateKey[],
-  ): Promise<TransactionConfirmation> {
+  ): Promise<BroadcastResult> {
     const props = await this.client.database.getDynamicGlobalProperties();
 
     const ref_block_num = props.head_block_number & 0xffff;
@@ -605,11 +610,9 @@ export class BroadcastAPI {
    * console.log(confirmation.id)
    * ```
    */
-  public async send(transaction: SignedTransaction): Promise<TransactionConfirmation> {
+  public async send(transaction: SignedTransaction): Promise<BroadcastResult> {
     const trxId = cryptoUtils.generateTrxId(transaction);
-    const result = await this.call<Omit<TransactionConfirmation, "id">>("broadcast_transaction", [
-      transaction,
-    ]);
+    const result = await this.call<object>("broadcast_transaction", [transaction]);
     return { id: trxId, ...result };
   }
 
