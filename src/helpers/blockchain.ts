@@ -87,6 +87,16 @@ export interface BlockchainStreamOptions {
    * Defaults to `Irreversible`.
    */
   mode?: BlockchainMode;
+  /**
+   * Called when a block is still unavailable after retrying, for block and
+   * operation streams. The stream then carries on; throw from here to stop it
+   * instead. Without a handler a warning is logged.
+   */
+  onGap?: (blockNum: number) => void | Promise<void>;
+  /** Extra attempts for an unavailable block. Defaults to 3. */
+  gapRetries?: number;
+  /** Delay between those attempts, in milliseconds. Defaults to 1000. */
+  gapRetryDelayMs?: number;
 }
 
 /**
@@ -186,6 +196,32 @@ export class Blockchain {
   }
 
   /**
+   * Fetches data for one block, retrying while the node does not have it.
+   * Returns `undefined` after reporting the block as a gap.
+   */
+  private async fetchBlockData<T>(
+    blockNum: number,
+    fetch: () => Promise<T>,
+    isMissing: (result: T) => boolean,
+    { onGap, gapRetries = 3, gapRetryDelayMs = 1000 }: BlockchainStreamOptions,
+  ): Promise<T | undefined> {
+    for (let attempt = 0; ; attempt++) {
+      const result = await fetch();
+      if (!isMissing(result)) {
+        return result;
+      }
+      if (attempt >= gapRetries) break;
+      await sleep(gapRetryDelayMs);
+    }
+    if (onGap) {
+      await onGap(blockNum);
+    } else {
+      console.warn(`Block ${blockNum} is unavailable; the stream is skipping it`);
+    }
+    return undefined;
+  }
+
+  /**
    * Creates an async iterator that yields block numbers as they become available.
    *
    * @param options - Stream options, or a block number shorthand for `from`.
@@ -276,8 +312,17 @@ export class Blockchain {
    * ```
    */
   public async *getBlocks(options?: BlockchainStreamOptions | number) {
+    const settings = typeof options === "object" ? options : {};
     for await (const num of this.getBlockNumbers(options)) {
-      yield await this.client.database.getBlock(num);
+      const block = await this.fetchBlockData(
+        num,
+        () => this.client.database.getBlock(num),
+        (result) => !result,
+        settings,
+      );
+      if (block !== undefined) {
+        yield block;
+      }
     }
   }
 
@@ -326,9 +371,17 @@ export class Blockchain {
    * ```
    */
   public async *getOperations(options?: BlockchainStreamOptions | number) {
+    const settings = typeof options === "object" ? options : {};
     for await (const num of this.getBlockNumbers(options)) {
-      const operations = await this.client.database.getOperations(num);
-      for (const operation of operations) {
+      // Every Hive block has at least the producer's reward, so an empty list
+      // means the node does not have the block.
+      const operations = await this.fetchBlockData(
+        num,
+        () => this.client.database.getOperations(num),
+        (result) => result.length === 0,
+        settings,
+      );
+      for (const operation of operations ?? []) {
         yield operation;
       }
     }
