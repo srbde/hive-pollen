@@ -44,6 +44,11 @@ export function pageHint(rows: readonly unknown[], limit: number): PageHint {
  * Lists the requested items that a lookup did not return. `getAccounts`,
  * `findRCAccounts` and `findProposals` leave unknown entries out silently.
  *
+ * @remarks
+ * This covers well-formed requests only. An account name longer than 16
+ * characters is not reported as missing: the node rejects the whole
+ * `getAccounts` call, so check names from user input first.
+ *
  * @example
  * ```ts
  * const accounts = await client.database.getAccounts(names)

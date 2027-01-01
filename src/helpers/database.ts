@@ -685,6 +685,7 @@ export class DatabaseAPI {
    * ```
    *
    * Unknown entries are left out without an error; see {@link notReturned}.
+   * A name longer than 16 characters makes the node reject the whole call.
    */
   public getAccounts(usernames: string[]): Promise<ExtendedAccount[]> {
     return this.call<ExtendedAccount[]>("get_accounts", [usernames]);

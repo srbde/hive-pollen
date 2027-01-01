@@ -40,7 +40,7 @@ Pollen is the JavaScript counterpart to **[Nectar](https://github.com/srbde/hive
 
 ## 🚀 Quick Start
 
-Requires Node.js >= 18.
+Requires Node.js 20.19+ (20.x) or 22.12+.
 
 ```bash
 pnpm add @srbde/pollen
@@ -81,6 +81,8 @@ client.broadcast
   )
   .then(console.log);
 ```
+
+Helpers such as `transfer` and `sendOperations` build, sign and broadcast for you. `send` and `sendSynchronous` take a transaction you have already signed with `client.broadcast.sign`.
 
 ---
 
