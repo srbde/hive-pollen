@@ -175,7 +175,10 @@ export class RCAPI {
    * Calculates current RC mana from an RC account record.
    *
    * @param rc_account - Account record returned by {@link findRCAccounts}.
-   * @returns Projected manabar state at the current wall-clock time.
+   * @param atTimeSec - Optional Unix timestamp in seconds at which to evaluate
+   * regeneration (defaults to `Date.now() / 1000`). Pass a block timestamp or
+   * `last_update_time` to avoid wall-clock skew.
+   * @returns Projected manabar state at `atTimeSec` (or current wall-clock time).
    *
    * @example
    * ```ts
@@ -183,8 +186,8 @@ export class RCAPI {
    * const mana = client.rc.calculateRCMana(rcAccount)
    * ```
    */
-  public calculateRCMana(rc_account: RCAccount): Manabar {
-    return this._calculateManabar(Number(rc_account.max_rc), rc_account.rc_manabar);
+  public calculateRCMana(rc_account: RCAccount, atTimeSec?: number): Manabar {
+    return this._calculateManabar(Number(rc_account.max_rc), rc_account.rc_manabar, atTimeSec);
   }
 
   /**
@@ -192,7 +195,10 @@ export class RCAPI {
    *
    * @param account - Account object containing vesting shares and voting
    * manabar state.
-   * @returns Projected voting manabar state at the current wall-clock time.
+   * @param atTimeSec - Optional Unix timestamp in seconds at which to evaluate
+   * regeneration (defaults to `Date.now() / 1000`). Pass a block timestamp or
+   * `last_update_time` to avoid wall-clock skew.
+   * @returns Projected voting manabar state at `atTimeSec` (or current wall-clock time).
    *
    * @example
    * ```ts
@@ -200,9 +206,9 @@ export class RCAPI {
    * const mana = client.rc.calculateVPMana(account)
    * ```
    */
-  public calculateVPMana(account: Account): Manabar {
+  public calculateVPMana(account: Account, atTimeSec?: number): Manabar {
     const max_mana: number = getVests(account) * Math.pow(10, 6);
-    return this._calculateManabar(max_mana, account.voting_manabar);
+    return this._calculateManabar(max_mana, account.voting_manabar, atTimeSec);
   }
 
   /**
@@ -211,8 +217,10 @@ export class RCAPI {
   private _calculateManabar(
     max_mana: number,
     { current_mana, last_update_time }: { current_mana: any; last_update_time: any },
+    atTimeSec?: number,
   ): Manabar {
-    const delta: number = Math.max(0, Date.now() / 1000 - Number(last_update_time));
+    const nowSec = atTimeSec !== undefined ? atTimeSec : Date.now() / 1000;
+    const delta: number = Math.max(0, nowSec - Number(last_update_time));
     const regenerated = Number(current_mana) + (delta * max_mana) / 432000;
     current_mana = max_mana > 0 ? Math.min(max_mana, Math.max(0, regenerated)) : 0;
     let percentage: number = Math.round((current_mana / max_mana) * 10000);

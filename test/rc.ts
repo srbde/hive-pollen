@@ -141,4 +141,48 @@ describe("rc_api", function () {
     assert.equal(skewVp.max_mana, 100_000_000);
     assert.equal(skewVp.percentage, 5000);
   });
+
+  it("supports explicit atTimeSec in calculateRCMana and calculateVPMana without wall-clock skew", function () {
+    const tBlock = 1_700_000_000;
+    const rcAccount = {
+      account: "deterministic",
+      rc_manabar: { current_mana: "216000", last_update_time: tBlock - 3 },
+      max_rc_creation_adjustment: { amount: "0", precision: 3, nai: "@@000000021" },
+      max_rc: "432000",
+    };
+
+    // Exact evaluation at T_block (delta = 3s -> +3 mana)
+    const atBlock = client.rc.calculateRCMana(rcAccount, tBlock);
+    assert.equal(atBlock.current_mana, 216003);
+    assert.equal(atBlock.max_mana, 432000);
+    assert.equal(atBlock.percentage, 5000);
+
+    // Exact evaluation at last_update_time (delta = 0)
+    const atLastUpdate = client.rc.calculateRCMana(rcAccount, tBlock - 3);
+    assert.equal(atLastUpdate.current_mana, 216000);
+
+    // Earlier atTimeSec clamps delta to 0
+    const beforeLastUpdate = client.rc.calculateRCMana(rcAccount, tBlock - 100);
+    assert.equal(beforeLastUpdate.current_mana, 216000);
+
+    // Half regeneration window (+216000s -> full 432000 mana)
+    const atFull = client.rc.calculateRCMana(rcAccount, tBlock - 3 + 216000);
+    assert.equal(atFull.current_mana, 432000);
+    assert.equal(atFull.percentage, 10000);
+
+    // calculateVPMana also honors atTimeSec
+    const vpAccount: any = {
+      name: "deterministic-vp",
+      voting_manabar: { current_mana: 50_000_000, last_update_time: tBlock - 3 },
+      vesting_shares: "100.000000 VESTS",
+      delegated_vesting_shares: "0.000000 VESTS",
+      received_vesting_shares: "0.000000 VESTS",
+      vesting_withdraw_rate: "0.000000 VESTS",
+      to_withdraw: 0,
+      withdrawn: 0,
+    };
+    const vpHalfWindow = client.rc.calculateVPMana(vpAccount, tBlock - 3 + 216000);
+    assert.equal(vpHalfWindow.current_mana, 100_000_000);
+    assert.equal(vpHalfWindow.percentage, 10000);
+  });
 });
