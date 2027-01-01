@@ -359,6 +359,8 @@ export class DatabaseAPI {
    *
    * @param from - Witness name to start at, or `""` for the top of the list.
    * @param limit - Maximum number of witnesses, up to 1000.
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public getWitnessesByVote(from = "", limit = 100): Promise<Witness[]> {
     return this.call<Witness[]>("get_witnesses_by_vote", [from, limit]);
@@ -373,6 +375,8 @@ export class DatabaseAPI {
 
   /**
    * Lists witness votes, ordered by witness or by voting account.
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public async listWitnessVotes(query: ListWitnessVotesQuery): Promise<WitnessVote[]> {
     const { start, limit = 100, order = "by_witness_account" } = query;
@@ -390,6 +394,8 @@ export class DatabaseAPI {
    * @remarks
    * The chain pays proposals from the most voted down until the daily budget
    * runs out, so a high position does not by itself mean a proposal is funded.
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public listProposals(query: ListProposalsQuery = {}): Promise<Proposal[]> {
     const {
@@ -404,6 +410,8 @@ export class DatabaseAPI {
 
   /**
    * Fetches DHF proposals by id.
+   *
+   * Unknown entries are left out without an error; see {@link notReturned}.
    */
   public findProposals(ids: number[]): Promise<Proposal[]> {
     return this.call<Proposal[]>("find_proposals", [ids]);
@@ -411,6 +419,8 @@ export class DatabaseAPI {
 
   /**
    * Lists proposal votes, ordered by voter or by proposal.
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public listProposalVotes(query: ListProposalVotesQuery): Promise<ProposalVote[]> {
     const {
@@ -527,6 +537,8 @@ export class DatabaseAPI {
    *   console.log(delegation.delegatee, delegation.vesting_shares.toString())
    * }
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public async getVestingDelegations(
     account: string,
@@ -646,6 +658,8 @@ export class DatabaseAPI {
    *
    * console.log(posts.map((post) => post.permlink))
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public getDiscussions(
     by: DiscussionQueryCategory,
@@ -669,6 +683,8 @@ export class DatabaseAPI {
    * const [account] = await client.database.getAccounts(['srbde'])
    * console.log(account.name, account.reputation)
    * ```
+   *
+   * Unknown entries are left out without an error; see {@link notReturned}.
    */
   public getAccounts(usernames: string[]): Promise<ExtendedAccount[]> {
     return this.call<ExtendedAccount[]>("get_accounts", [usernames]);
@@ -719,6 +735,8 @@ export class DatabaseAPI {
    * const history = await client.database.getAccountHistory('srbde', -1, 1000, [low, high])
    * const fills = history.filter(([, e]) => e.op[0] === 'fill_order')
    * ```
+   *
+   * One page only; {@link historyHint} says whether earlier entries exist.
    */
   public getAccountHistory(
     account: string,
@@ -819,6 +837,8 @@ export class DatabaseAPI {
    *   cursor = [page.at(-1)!.seller, page.at(-1)!.orderid]
    * }
    * ```
+   *
+   * A full page may not be the whole list; see {@link pageHint}.
    */
   public listLimitOrders(params: ListLimitOrdersParams): Promise<ListLimitOrdersResponse> {
     return this.client.call<ListLimitOrdersResponse>("database_api", "list_limit_orders", params);
