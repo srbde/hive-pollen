@@ -99,23 +99,31 @@ export interface SignedTransaction extends Transaction {
 }
 
 /**
- * Confirmation returned after broadcasting a transaction.
- *
- * @remarks
- * The local transaction id is added by Pollen after signing, while block and
- * transaction indexes are supplied by the RPC node when available.
+ * Result of broadcasting a transaction without waiting for a block.
  *
  * @example
  * ```ts
- * const confirmation = await client.broadcast.transfer(transfer, activeKey)
+ * const result = await client.broadcast.transfer(transfer, activeKey)
+ * console.log(result.id)
+ * ```
+ */
+export interface BroadcastResult {
+  /**
+   * Transaction id, computed locally from the signed transaction.
+   */
+  id: string; // transaction_id_type
+}
+
+/**
+ * Confirmation that a node included a transaction in a block.
+ *
+ * @example
+ * ```ts
+ * const confirmation = await client.broadcast.sendSynchronous(signed)
  * console.log(confirmation.id, confirmation.block_num)
  * ```
  */
-export interface TransactionConfirmation {
-  /**
-   * Transaction id.
-   */
-  id: string; // transaction_id_type
+export interface TransactionConfirmation extends BroadcastResult {
   /**
    * Block number that accepted the transaction.
    */
@@ -128,4 +136,9 @@ export interface TransactionConfirmation {
    * Whether the node considered the transaction expired.
    */
   expired: boolean;
+  /**
+   * Resource Credits charged. Only some nodes report it, and only for
+   * synchronous broadcasts.
+   */
+  rc_cost?: number;
 }

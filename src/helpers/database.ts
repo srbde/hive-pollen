@@ -54,6 +54,38 @@ import { SignedTransaction } from "../chain/transaction.js";
 import { HiveAsset } from "./market.js";
 import { Client } from "./../client.js";
 
+// ── condenser_api.get_withdraw_routes ────────────────────────────────────────
+
+/** Which routes to list, relative to the account. */
+export type WithdrawRouteType = "incoming" | "outgoing" | "all";
+
+/** A power-down (vesting withdraw) route. */
+export interface WithdrawRoute {
+  id: number;
+  from_account: string;
+  to_account: string;
+  /** Share of each withdrawal sent along this route, where 10000 is 100%. */
+  percent: number;
+  /** Whether the routed amount is powered up again for the recipient. */
+  auto_vest: boolean;
+}
+
+// ── condenser_api.get_savings_withdraw_from ──────────────────────────────────
+
+/** A savings withdrawal that has not completed yet. */
+export interface SavingsWithdraw {
+  id: number;
+  from: string;
+  to: string;
+  memo: string;
+  /** Sender-chosen id, used to cancel the withdrawal. */
+  request_id: number;
+  /** Amount and symbol, for example `"250.000 HBD"`. */
+  amount: string;
+  /** UTC time at which the funds arrive. */
+  complete: string;
+}
+
 // ── condenser_api.get_open_orders ────────────────────────────────────────────
 
 /**
@@ -790,6 +822,39 @@ export class DatabaseAPI {
    */
   public listLimitOrders(params: ListLimitOrdersParams): Promise<ListLimitOrdersResponse> {
     return this.client.call<ListLimitOrdersResponse>("database_api", "list_limit_orders", params);
+  }
+
+  /**
+   * Lists an account's power-down routes.
+   *
+   * @param account - Account to inspect.
+   * @param type - `outgoing` routes leave this account, `incoming` routes pay
+   * into it. Defaults to `outgoing`, as the node does.
+   *
+   * @example
+   * ```ts
+   * const routes = await client.database.getWithdrawRoutes('srbde', 'all')
+   * ```
+   */
+  public getWithdrawRoutes(
+    account: string,
+    type: WithdrawRouteType = "outgoing",
+  ): Promise<WithdrawRoute[]> {
+    return this.call<WithdrawRoute[]>("get_withdraw_routes", [account, type]);
+  }
+
+  /**
+   * Lists pending savings withdrawals started by an account.
+   *
+   * @param account - Account whose savings are being withdrawn.
+   *
+   * @example
+   * ```ts
+   * const pending = await client.database.getSavingsWithdrawFrom('srbde')
+   * ```
+   */
+  public getSavingsWithdrawFrom(account: string): Promise<SavingsWithdraw[]> {
+    return this.call<SavingsWithdraw[]>("get_savings_withdraw_from", [account]);
   }
 
   /**
