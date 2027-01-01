@@ -119,3 +119,16 @@ export interface Manabar {
   max_mana: number;
   percentage: number;
 }
+
+/**
+ * Exact-integer projected manabar value using `bigint`, preserving precision
+ * for accounts whose RC exceeds `Number.MAX_SAFE_INTEGER` (~9.007P RC).
+ *
+ * @remarks
+ * `percentage` is expressed in hundredths of a percent (`0`..`10000`).
+ */
+export interface ExactManabar {
+  current_mana: bigint;
+  max_mana: bigint;
+  percentage: number;
+}
