@@ -128,4 +128,9 @@ export interface TransactionConfirmation {
    * Whether the node considered the transaction expired.
    */
   expired: boolean;
+  /**
+   * Resource Credits charged. Only some nodes report it, and only for
+   * synchronous broadcasts.
+   */
+  rc_cost?: number;
 }
