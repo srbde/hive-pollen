@@ -39,6 +39,7 @@ import packageVersion from "./version.js";
 import { Blockchain } from "./helpers/blockchain.js";
 import { BroadcastAPI } from "./helpers/broadcast.js";
 import { DatabaseAPI } from "./helpers/database.js";
+import { GovernanceAPI } from "./helpers/governance.js";
 import { HivemindAPI } from "./helpers/hivemind.js";
 import { AccountByKeyAPI } from "./helpers/key.js";
 import { MarketHistoryAPI } from "./helpers/market.js";
@@ -269,6 +270,11 @@ export class Client {
   public readonly database: DatabaseAPI;
 
   /**
+   * Governance views helper.
+   */
+  public readonly governance: GovernanceAPI;
+
+  /**
    * RC API helper.
    */
   public readonly rc: RCAPI;
@@ -374,6 +380,8 @@ export class Client {
 
     this.healthTracker = new NodeHealthTracker(options.healthTrackerOptions);
     this.database = new DatabaseAPI(this);
+    this.governance = new GovernanceAPI(this);
+    this.governance = new GovernanceAPI(this);
     this.broadcast = new BroadcastAPI(this);
     this.market = new MarketHistoryAPI(this);
     this.blockchain = new Blockchain(this);
