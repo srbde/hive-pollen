@@ -58,7 +58,7 @@
     "test:watch": "vitest",
     "lint": "oxlint src",
     "format": "oxfmt src",
-    "docs:api": "typedoc --plugin typedoc-plugin-markdown --out docs/api src --entryFileName index.md --readme none",
+    "docs:api": "pnpm dlx --package=typescript@6.0 --package=typedoc@0.28.20 --package=typedoc-plugin-markdown@4.14.1 typedoc --plugin typedoc-plugin-markdown --out docs/api src --entryFileName index.md --readme none",
     "docs:dev": "vitepress dev docs",
     "docs:build": "pnpm run docs:api && vitepress build docs",
     "docs:preview": "vitepress preview docs",
