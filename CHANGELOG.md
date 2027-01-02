@@ -2,7 +2,7 @@
 
 Earlier versions are described in [GitHub Releases](https://github.com/srbde/hive-pollen/releases).
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2027-01-02)
 
 This release adds governance tools, confirmed broadcasting and exact Resource Credit math, and makes node connections safer.
 
