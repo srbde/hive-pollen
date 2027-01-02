@@ -2,6 +2,13 @@
 
 Earlier versions are described in [GitHub Releases](https://github.com/srbde/hive-pollen/releases).
 
+## 1.1.1 (2027-01-02)
+
+Maintenance and documentation release.
+
+- **Dependencies:** updated `@noble/curves` (`2.5.2`), `@noble/hashes` (`2.5.1`), `core-js` (`3.52.0`), and dev/build tooling; resolved all transitive devDependency audit alerts.
+- **Docs & CI:** published VitePress documentation to GitHub Pages (`https://srbde.github.io/hive-pollen/`) on release and upgraded GitHub Actions workflows to Node 24-native versions.
+
 ## 1.1.0 (2027-01-02)
 
 This release adds governance tools, confirmed broadcasting and exact Resource Credit math, and makes node connections safer.
